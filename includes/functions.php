@@ -1,0 +1,113 @@
+<?php
+/**
+ * Utility Functions for ARMS
+ */
+
+require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../config/constants.php';
+
+function sanitize(?string $data): string {
+    return htmlspecialchars(trim((string)$data), ENT_QUOTES, 'UTF-8');
+}
+
+function format_date(?string $date): string {
+    if (!$date) return '—';
+    $ts = strtotime($date);
+    return $ts ? date('M d, Y', $ts) : '—';
+}
+
+function format_datetime(?string $date): string {
+    if (!$date) return '—';
+    $ts = strtotime($date);
+    return $ts ? date('M d, Y h:i A', $ts) : '—';
+}
+
+/**
+ * Returns all departments ordered alphabetically.
+ */
+function get_all_departments(bool $activeOnly = false): array {
+    $db = getDb();
+    if (!$db) return [];
+    $whereSql = $activeOnly ? 'WHERE is_active = 1' : '';
+    return $db->query("SELECT * FROM departments {$whereSql} ORDER BY name ASC")->fetchAll();
+}
+
+/**
+ * Fetches a single department by ID.
+ */
+function get_department_by_id(int $departmentId): ?array {
+    if ($departmentId <= 0) return null;
+    $db = getDb();
+    if (!$db) return null;
+    $stmt = $db->prepare("SELECT * FROM departments WHERE id = :id LIMIT 1");
+    $stmt->execute([':id' => $departmentId]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
+/**
+ * Returns modules assigned to a specific user's registered department, along with form status.
+ * Modules are assigned strictly to departments; users inherit access via their department.
+ */
+function get_user_assigned_modules(int $userId): array {
+    $db = getDb();
+    if (!$db) return [];
+    $stmt = $db->prepare("
+        SELECT m.*,
+               dma.assigned_at,
+               d.name AS department_name,
+               f.id AS form_id, f.status AS form_status, f.title AS form_title
+        FROM users u
+        JOIN departments d ON d.id = u.department_id AND d.is_active = 1
+        JOIN department_module_assignments dma ON dma.department_id = d.id
+        JOIN modules m ON m.id = dma.module_id AND m.is_active = 1
+        LEFT JOIN forms f ON f.module_id = m.id
+        WHERE u.id = :uid
+        ORDER BY m.name ASC
+    ");
+    $stmt->execute([':uid' => $userId]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Checks whether a user has access to a given module through their assigned department.
+ */
+function user_can_access_module(PDO $db, int $userId, int $moduleId): bool {
+    $stmt = $db->prepare("
+        SELECT dma.id
+        FROM users u
+        JOIN departments d ON d.id = u.department_id AND d.is_active = 1
+        JOIN department_module_assignments dma ON dma.department_id = d.id AND dma.module_id = :mid
+        JOIN modules m ON m.id = dma.module_id AND m.is_active = 1
+        WHERE u.id = :uid
+        LIMIT 1
+    ");
+    $stmt->execute([':uid' => $userId, ':mid' => $moduleId]);
+    return (bool)$stmt->fetchColumn();
+}
+
+/**
+ * Summary statistics for JDR Admin dashboard.
+ */
+function get_admin_stats(): array {
+    $db = getDb();
+    $totalUsers       = (int)$db->query("SELECT COUNT(*) FROM users")->fetchColumn();
+    $activeUsers      = (int)$db->query("SELECT COUNT(*) FROM users WHERE is_active = 1 AND approval_status = 'approved'")->fetchColumn();
+    $pendingUsers     = (int)$db->query("SELECT COUNT(*) FROM users WHERE approval_status = 'pending'")->fetchColumn();
+    $totalDepartments = (int)$db->query("SELECT COUNT(*) FROM departments")->fetchColumn();
+    $totalModules     = (int)$db->query("SELECT COUNT(*) FROM modules")->fetchColumn();
+    $totalAssignments = (int)$db->query("SELECT COUNT(*) FROM department_module_assignments")->fetchColumn();
+    $totalSubmissions = (int)$db->query("SELECT COUNT(*) FROM form_submissions")->fetchColumn();
+    $publishedForms   = (int)$db->query("SELECT COUNT(*) FROM forms WHERE status = 'published'")->fetchColumn();
+
+    return [
+        'total_users'       => $totalUsers,
+        'active_users'      => $activeUsers,
+        'pending_users'     => $pendingUsers,
+        'total_departments' => $totalDepartments,
+        'total_modules'     => $totalModules,
+        'total_assignments' => $totalAssignments,
+        'total_submissions' => $totalSubmissions,
+        'published_forms'   => $publishedForms,
+    ];
+}

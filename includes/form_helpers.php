@@ -1,0 +1,846 @@
+<?php
+/**
+ * Reusable Dynamic Form Builder & Submission Helpers
+ * Supports all 13 field types, server-side validation, XSS protection, and secure file uploads.
+ */
+
+require_once __DIR__ . '/../config/constants.php';
+require_once __DIR__ . '/../config/database.php';
+
+define('MAX_UPLOAD_FILE_BYTES', 10 * 1024 * 1024); // 10 MB
+
+const ALLOWED_UPLOAD_EXTENSIONS = [
+    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+    'txt', 'csv', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'zip'
+];
+
+/**
+ * Full catalog of the 13 supported dynamic form field types.
+ */
+function get_field_type_catalog(): array {
+    return [
+        'text' => [
+            'label'           => 'Single Line Text',
+            'icon'            => 'bi-fonts',
+            'badge'           => 'bg-success-subtle text-success border border-success border-opacity-25',
+            'category'        => 'Basic Inputs',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => true,
+            'has_default'     => true,
+        ],
+        'textarea' => [
+            'label'           => 'Multi-line Textarea',
+            'icon'            => 'bi-card-text',
+            'badge'           => 'bg-info-subtle text-info-emphasis border border-info border-opacity-25',
+            'category'        => 'Basic Inputs',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => true,
+            'has_default'     => true,
+        ],
+        'number' => [
+            'label'           => 'Number',
+            'icon'            => 'bi-123',
+            'badge'           => 'bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25',
+            'category'        => 'Basic Inputs',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => true,
+            'has_default'     => true,
+        ],
+        'email' => [
+            'label'           => 'Email',
+            'icon'            => 'bi-envelope-at',
+            'badge'           => 'bg-primary-subtle text-primary border border-primary border-opacity-25',
+            'category'        => 'Basic Inputs',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => true,
+            'has_default'     => true,
+        ],
+        'date' => [
+            'label'           => 'Date',
+            'icon'            => 'bi-calendar-date',
+            'badge'           => 'bg-indigo-subtle text-primary-emphasis border border-primary border-opacity-25',
+            'category'        => 'Basic Inputs',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => false,
+            'has_default'     => true,
+        ],
+        'select' => [
+            'label'           => 'Dropdown / Select',
+            'icon'            => 'bi-menu-button-wide',
+            'badge'           => 'bg-danger-subtle text-danger border border-danger border-opacity-25',
+            'category'        => 'Choice Fields',
+            'is_input'        => true,
+            'has_options'     => true,
+            'has_placeholder' => true,
+            'has_default'     => true,
+        ],
+        'radio' => [
+            'label'           => 'Radio Buttons',
+            'icon'            => 'bi-ui-radios',
+            'badge'           => 'bg-danger-subtle text-danger-emphasis border border-danger border-opacity-25',
+            'category'        => 'Choice Fields',
+            'is_input'        => true,
+            'has_options'     => true,
+            'has_placeholder' => false,
+            'has_default'     => true,
+        ],
+        'checkbox' => [
+            'label'           => 'Checkboxes',
+            'icon'            => 'bi-check2-square',
+            'badge'           => 'bg-success-subtle text-success-emphasis border border-success border-opacity-25',
+            'category'        => 'Choice Fields',
+            'is_input'        => true,
+            'has_options'     => true,
+            'has_placeholder' => false,
+            'has_default'     => true,
+        ],
+        'yes_no' => [
+            'label'           => 'Yes / No',
+            'icon'            => 'bi-toggle-on',
+            'badge'           => 'bg-info-subtle text-info-emphasis border border-info border-opacity-25',
+            'category'        => 'Choice Fields',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => false,
+            'has_default'     => true,
+        ],
+        'file' => [
+            'label'           => 'File Upload',
+            'icon'            => 'bi-paperclip',
+            'badge'           => 'bg-dark-subtle text-dark border border-dark border-opacity-25',
+            'category'        => 'Rich & Media',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => false,
+            'has_default'     => false,
+        ],
+        'richtext' => [
+            'label'           => 'Rich Text Editor',
+            'icon'            => 'bi-textarea-t',
+            'badge'           => 'bg-primary text-white',
+            'category'        => 'Rich & Media',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => true,
+            'has_default'     => true,
+        ],
+        'heading' => [
+            'label'           => 'Section Heading',
+            'icon'            => 'bi-type-h1',
+            'badge'           => 'bg-primary text-white',
+            'category'        => 'Layout Elements',
+            'is_input'        => false,
+            'has_options'     => false,
+            'has_placeholder' => false,
+            'has_default'     => false,
+        ],
+        'instructions' => [
+            'label'           => 'Instructions / Description',
+            'icon'            => 'bi-info-square',
+            'badge'           => 'bg-secondary text-white',
+            'category'        => 'Layout Elements',
+            'is_input'        => false,
+            'has_options'     => false,
+            'has_placeholder' => false,
+            'has_default'     => false,
+        ],
+    ];
+}
+
+/**
+ * Fetches existing form for a module, or creates a default draft form if none exists.
+ */
+function get_or_create_module_form(PDO $db, int $moduleId, ?int $adminUserId = null): ?array {
+    $stmt = $db->prepare("SELECT * FROM forms WHERE module_id = :mid LIMIT 1");
+    $stmt->execute([':mid' => $moduleId]);
+    $form = $stmt->fetch();
+    if ($form) {
+        return $form;
+    }
+
+    $stmtMod = $db->prepare("SELECT * FROM modules WHERE id = :mid LIMIT 1");
+    $stmtMod->execute([':mid' => $moduleId]);
+    $module = $stmtMod->fetch();
+    if (!$module) {
+        return null;
+    }
+
+    $now = date('Y-m-d H:i:s');
+    $stmtIns = $db->prepare("
+        INSERT INTO forms (module_id, title, description, status, created_by, created_at, updated_at)
+        VALUES (:mid, :title, :desc, 'draft', :uid, :cat, :uat)
+    ");
+    $stmtIns->execute([
+        ':mid'   => $moduleId,
+        ':title' => $module['name'] . ' Form',
+        ':desc'  => $module['description'] ?? '',
+        ':uid'   => $adminUserId,
+        ':cat'   => $now,
+        ':uat'   => $now,
+    ]);
+
+    $stmt->execute([':mid' => $moduleId]);
+    return $stmt->fetch() ?: null;
+}
+
+/**
+ * Returns form fields ordered by field_order ASC, id ASC.
+ */
+function get_form_fields(PDO $db, int $formId, bool $activeOnly = false): array {
+    $sql = "SELECT * FROM form_fields WHERE form_id = :fid";
+    if ($activeOnly) {
+        $sql .= " AND is_active = 1";
+    }
+    $sql .= " ORDER BY field_order ASC, id ASC";
+    $stmt = $db->prepare($sql);
+    $stmt->execute([':fid' => $formId]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Parses stored options (JSON array, newline-separated, or comma-separated) into a clean array of strings.
+ */
+function parse_field_options(?string $raw): array {
+    $raw = trim((string)$raw);
+    if ($raw === '') {
+        return [];
+    }
+
+    // Try JSON array first
+    if ($raw[0] === '[') {
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded)) {
+            return array_values(array_filter(array_map(fn($v) => trim((string)$v), $decoded), fn($v) => $v !== ''));
+        }
+    }
+
+    // Check newline separation
+    if (strpos($raw, "\n") !== false || strpos($raw, "\r") !== false) {
+        $lines = preg_split('/\r\n|\r|\n/', $raw);
+        return array_values(array_filter(array_map('trim', $lines), fn($v) => $v !== ''));
+    }
+
+    // Comma separation fallback
+    $parts = explode(',', $raw);
+    return array_values(array_filter(array_map('trim', $parts), fn($v) => $v !== ''));
+}
+
+/**
+ * Normalizes user-entered options (newline or comma separated) into clean newline-separated text for DB storage.
+ */
+function normalize_options_storage(string $raw): string {
+    $items = parse_field_options($raw);
+    return implode("\n", $items);
+}
+
+/**
+ * Auto-generates a clean, snake_case field_name unique within a form.
+ */
+function generate_unique_field_name(PDO $db, int $formId, string $label, ?string $customName = null, ?int $excludeFieldId = null): string {
+    $base = trim((string)$customName);
+    if ($base === '') {
+        $base = $label;
+    }
+
+    $slug = strtolower(preg_replace('/[^a-zA-Z0-9]+/', '_', $base));
+    $slug = trim($slug, '_');
+    if ($slug === '' || is_numeric($slug[0])) {
+        $slug = 'field_' . $slug;
+    }
+    $slug = substr($slug, 0, 75);
+
+    $candidate = $slug;
+    $suffix = 2;
+
+    while (true) {
+        if ($excludeFieldId) {
+            $stmt = $db->prepare("SELECT id FROM form_fields WHERE form_id = :fid AND field_name = :fname AND id != :eid LIMIT 1");
+            $stmt->execute([':fid' => $formId, ':fname' => $candidate, ':eid' => $excludeFieldId]);
+        } else {
+            $stmt = $db->prepare("SELECT id FROM form_fields WHERE form_id = :fid AND field_name = :fname LIMIT 1");
+            $stmt->execute([':fid' => $formId, ':fname' => $candidate]);
+        }
+
+        if (!$stmt->fetchColumn()) {
+            return $candidate;
+        }
+        $candidate = $slug . '_' . $suffix;
+        $suffix++;
+    }
+}
+
+/**
+ * Server-side HTML sanitization for Rich Text Editor output to prevent XSS.
+ */
+function sanitize_rich_html(?string $html): string {
+    $html = (string)$html;
+    if (trim($html) === '') {
+        return '';
+    }
+
+    // Remove script, style, iframe, object, embed, form tags with their inner contents
+    $html = preg_replace('#<(script|style|iframe|object|embed|applet|form|svg|math)\b[^>]*>.*?</\1>#is', '', $html);
+
+    // Strip disallowed tags, keep safe editorial HTML
+    $allowedTags = '<p><br><b><strong><i><em><u><s><sub><sup><h1><h2><h3><h4><h5><h6><ul><ol><li><blockquote><pre><code><a><table><thead><tbody><tfoot><tr><th><td><hr><span><div>';
+    $html = strip_tags($html, $allowedTags);
+
+    // Remove dangerous inline event handlers (onclick, onerror, onload, etc.)
+    $html = preg_replace('/\s+on[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html);
+
+    // Neutralize javascript: / vbscript: / data: URIs in href/src
+    $html = preg_replace('/(href|src)\s*=\s*(["\'])\s*(?:javascript|vbscript|data):.*?\2/i', '$1=$2#$2', $html);
+
+    return trim($html);
+}
+
+function format_submission_code(int $id): string {
+    return 'SUB-' . str_pad((string)$id, 4, '0', STR_PAD_LEFT);
+}
+
+function format_file_size(int $bytes): string {
+    if ($bytes >= 1048576) {
+        return number_format($bytes / 1048576, 2) . ' MB';
+    }
+    if ($bytes >= 1024) {
+        return number_format($bytes / 1024, 1) . ' KB';
+    }
+    return $bytes . ' B';
+}
+
+function get_submission_status_meta(string $status): array {
+    switch ($status) {
+        case 'submitted':
+            return [
+                'label' => 'Submitted',
+                'badge' => 'bg-success-subtle text-success border border-success border-opacity-25',
+                'icon'  => 'bi-check-circle-fill'
+            ];
+        case 'reopened':
+            return [
+                'label' => 'Reopened',
+                'badge' => 'bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25',
+                'icon'  => 'bi-unlock-fill'
+            ];
+        case 'draft':
+        default:
+            return [
+                'label' => 'Draft',
+                'badge' => 'bg-secondary-subtle text-secondary border border-secondary border-opacity-25',
+                'icon'  => 'bi-pencil-square'
+            ];
+    }
+}
+
+/**
+ * Ensures /uploads/submissions directory exists and blocks direct PHP execution via .htaccess.
+ */
+function ensure_uploads_security(): string {
+    $subDir = UPLOADS_DIR . '/submissions';
+    if (!is_dir($subDir)) {
+        @mkdir($subDir, 0755, true);
+    }
+
+    $htaccess = UPLOADS_DIR . '/.htaccess';
+    if (!file_exists($htaccess)) {
+        $rules = "Options -Indexes -ExecCGI\n"
+               . "<IfModule mod_php.c>\n    php_flag engine off\n</IfModule>\n"
+               . "<IfModule mod_php8.c>\n    php_flag engine off\n</IfModule>\n"
+               . "<FilesMatch \"\\.(php|phtml|php3|php4|php5|php7|php8|phps|cgi|pl|py|sh|exe)$\">\n"
+               . "    Require all denied\n"
+               . "</FilesMatch>\n";
+        @file_put_contents($htaccess, $rules);
+    }
+
+    return $subDir;
+}
+
+/**
+ * Validates an uploaded $_FILES entry for safety, extension, MIME, and size.
+ * Returns ['ok' => bool, 'error' => string|null, 'ext' => string, 'mime' => string, 'original_name' => string, 'size' => int]
+ */
+function validate_uploaded_file(array $file): array {
+    if (!isset($file['error']) || $file['error'] === UPLOAD_ERR_NO_FILE) {
+        return ['ok' => false, 'no_file' => true, 'error' => null];
+    }
+
+    if ($file['error'] !== UPLOAD_ERR_OK) {
+        $errMessages = [
+            UPLOAD_ERR_INI_SIZE   => 'File exceeds the server upload size limit.',
+            UPLOAD_ERR_FORM_SIZE  => 'File exceeds the maximum form size limit.',
+            UPLOAD_ERR_PARTIAL    => 'File was only partially uploaded.',
+            UPLOAD_ERR_NO_TMP_DIR => 'Missing temporary upload folder on server.',
+            UPLOAD_ERR_CANT_WRITE => 'Failed to write uploaded file to disk.',
+        ];
+        return ['ok' => false, 'error' => $errMessages[$file['error']] ?? 'Unknown file upload error.'];
+    }
+
+    $size = (int)($file['size'] ?? 0);
+    if ($size <= 0) {
+        return ['ok' => false, 'error' => 'Uploaded file is empty.'];
+    }
+    if ($size > MAX_UPLOAD_FILE_BYTES) {
+        return ['ok' => false, 'error' => 'File size exceeds maximum allowed limit of 10 MB.'];
+    }
+
+    $originalName = basename((string)($file['name'] ?? 'upload'));
+    $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+    if (!in_array($ext, ALLOWED_UPLOAD_EXTENSIONS, true)) {
+        return ['ok' => false, 'error' => 'Unsupported file type (.' . htmlspecialchars($ext) . '). Allowed: ' . implode(', ', ALLOWED_UPLOAD_EXTENSIONS)];
+    }
+
+    $tmpPath = $file['tmp_name'] ?? '';
+    if (!is_uploaded_file($tmpPath) && !file_exists($tmpPath)) {
+        return ['ok' => false, 'error' => 'Invalid temporary upload path.'];
+    }
+
+    $mime = 'application/octet-stream';
+    if (function_exists('finfo_open')) {
+        $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+        if ($finfo) {
+            $detected = @finfo_file($finfo, $tmpPath);
+            if ($detected) {
+                $mime = $detected;
+            }
+            @finfo_close($finfo);
+        }
+    }
+
+    // Block dangerous executable/script MIME types regardless of extension
+    $blockedMimes = [
+        'text/x-php', 'application/x-php', 'application/x-httpd-php',
+        'text/html', 'application/javascript', 'text/javascript',
+        'application/x-executable', 'application/x-sh', 'application/x-msdownload'
+    ];
+    if (in_array(strtolower($mime), $blockedMimes, true)) {
+        return ['ok' => false, 'error' => 'Security rejection: uploaded file MIME type is not permitted.'];
+    }
+
+    return [
+        'ok'            => true,
+        'error'         => null,
+        'ext'           => $ext,
+        'mime'          => $mime,
+        'original_name' => $originalName,
+        'size'          => $size,
+        'tmp_name'      => $tmpPath,
+    ];
+}
+
+/**
+ * Fetches full submission bundle (submission, user, module, form, ordered fields, values map, files map).
+ */
+function get_submission_bundle(PDO $db, int $submissionId): ?array {
+    $stmt = $db->prepare("
+        SELECT s.*,
+               u.full_name AS user_name, u.email AS user_email, u.designation AS user_designation,
+               m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
+               f.title AS form_title, f.description AS form_description, f.status AS form_status
+        FROM form_submissions s
+        JOIN users u ON s.user_id = u.id
+        JOIN modules m ON s.module_id = m.id
+        JOIN forms f ON s.form_id = f.id
+        WHERE s.id = :sid
+        LIMIT 1
+    ");
+    $stmt->execute([':sid' => $submissionId]);
+    $submission = $stmt->fetch();
+    if (!$submission) {
+        return null;
+    }
+
+    // Fetch all fields for this form (active fields plus any field that has a saved value)
+    $stmtFields = $db->prepare("
+        SELECT ff.*
+        FROM form_fields ff
+        WHERE ff.form_id = :fid
+          AND (
+              ff.is_active = 1
+              OR EXISTS (
+                  SELECT 1 FROM form_submission_values fsv
+                  WHERE fsv.submission_id = :sid AND fsv.field_id = ff.id
+              )
+              OR EXISTS (
+                  SELECT 1 FROM form_submission_files fsf
+                  WHERE fsf.submission_id = :sid2 AND fsf.field_id = ff.id
+              )
+          )
+        ORDER BY ff.field_order ASC, ff.id ASC
+    ");
+    $stmtFields->execute([
+        ':fid'  => $submission['form_id'],
+        ':sid'  => $submissionId,
+        ':sid2' => $submissionId,
+    ]);
+    $fields = $stmtFields->fetchAll();
+
+    // Values map
+    $stmtVals = $db->prepare("SELECT field_id, field_value FROM form_submission_values WHERE submission_id = :sid");
+    $stmtVals->execute([':sid' => $submissionId]);
+    $values = [];
+    foreach ($stmtVals->fetchAll() as $row) {
+        $values[(int)$row['field_id']] = $row['field_value'];
+    }
+
+    // Files map
+    $stmtFiles = $db->prepare("SELECT * FROM form_submission_files WHERE submission_id = :sid ORDER BY id DESC");
+    $stmtFiles->execute([':sid' => $submissionId]);
+    $files = [];
+    foreach ($stmtFiles->fetchAll() as $frow) {
+        $fid = (int)$frow['field_id'];
+        if (!isset($files[$fid])) {
+            $files[$fid] = $frow;
+        }
+    }
+
+    return [
+        'submission' => $submission,
+        'fields'     => $fields,
+        'values'     => $values,
+        'files'      => $files,
+    ];
+}
+
+/**
+ * Formats a stored field value into human-readable plain text (used in tables & DOCX export).
+ */
+function format_field_value_plain(array $field, $rawValue, ?array $fileRow = null): string {
+    $type = $field['field_type'];
+
+    if ($type === 'file') {
+        if ($fileRow) {
+            return $fileRow['original_name'] . ' (' . format_file_size((int)$fileRow['file_size']) . ')';
+        }
+        return ($rawValue !== null && trim((string)$rawValue) !== '') ? (string)$rawValue : 'No file uploaded';
+    }
+
+    if ($type === 'checkbox') {
+        $arr = json_decode((string)$rawValue, true);
+        if (is_array($arr)) {
+            $arr = array_filter(array_map('trim', $arr), fn($v) => $v !== '');
+            return !empty($arr) ? implode(', ', $arr) : '—';
+        }
+        return trim((string)$rawValue) !== '' ? (string)$rawValue : '—';
+    }
+
+    if ($type === 'richtext') {
+        $text = html_entity_decode(strip_tags(str_replace(['</p>', '<br>', '<br/>', '<br />', '</li>'], ["\n", "\n", "\n", "\n", "\n"], (string)$rawValue)), ENT_QUOTES, 'UTF-8');
+        $text = preg_replace("/\n{3,}/", "\n\n", trim($text));
+        return $text !== '' ? $text : '—';
+    }
+
+    $str = trim((string)$rawValue);
+    return $str !== '' ? $str : '—';
+}
+
+/**
+ * Validates and saves/submits a dynamic user form submission on the server.
+ * Returns ['ok' => bool, 'errors' => array, 'submission_id' => int|null, 'status' => string]
+ */
+function process_user_form_submission(
+    PDO $db,
+    array $module,
+    array $form,
+    array $fields,
+    int $userId,
+    string $submitMode,
+    array $postData,
+    array $filesData
+): array {
+    $catalog = get_field_type_catalog();
+    $isFinalSubmit = ($submitMode === 'submit');
+    $errors = [];
+
+    // Check if submission exists already
+    $stmtEx = $db->prepare("SELECT * FROM form_submissions WHERE module_id = :mid AND user_id = :uid LIMIT 1");
+    $stmtEx->execute([':mid' => $module['id'], ':uid' => $userId]);
+    $existingSub = $stmtEx->fetch();
+
+    // Enforce editing lock: once submitted, user cannot edit unless admin reopened (is_editable = 1)
+    if ($existingSub && $existingSub['status'] === 'submitted' && (int)$existingSub['is_editable'] === 0) {
+        return [
+            'ok'     => false,
+            'errors' => ['This submission has already been submitted and locked. Editing is only allowed if the Administrator reopens it.'],
+            'submission_id' => (int)$existingSub['id'],
+            'status' => $existingSub['status'],
+        ];
+    }
+
+    // Fetch existing files so required file check recognizes previously uploaded files
+    $existingFiles = [];
+    if ($existingSub) {
+        $stmtEf = $db->prepare("SELECT * FROM form_submission_files WHERE submission_id = :sid");
+        $stmtEf->execute([':sid' => $existingSub['id']]);
+        foreach ($stmtEf->fetchAll() as $ef) {
+            $existingFiles[(int)$ef['field_id']] = $ef;
+        }
+    }
+
+    $cleanedValues = [];
+    $validatedUploads = [];
+    $filesToRemove = [];
+
+    foreach ($fields as $f) {
+        $fid = (int)$f['id'];
+        $ftype = $f['field_type'];
+        $meta = $catalog[$ftype] ?? null;
+
+        if (!$meta || !$meta['is_input']) {
+            continue; // skip heading / instructions
+        }
+
+        $isRequired = ((int)$f['is_required'] === 1);
+        $label = $f['field_label'];
+        $rawVal = $postData[$fid] ?? ($postData[(string)$fid] ?? null);
+
+        // Handle file upload validation
+        if ($ftype === 'file') {
+            $removeFlag = !empty($_POST['remove_file'][$fid]);
+            if ($removeFlag && isset($existingFiles[$fid])) {
+                $filesToRemove[] = $fid;
+                unset($existingFiles[$fid]);
+            }
+
+            $fileInput = $filesData['file_' . $fid] ?? null;
+            $hasNewFile = ($fileInput && isset($fileInput['error']) && $fileInput['error'] !== UPLOAD_ERR_NO_FILE);
+
+            if ($hasNewFile) {
+                $valFile = validate_uploaded_file($fileInput);
+                if (!$valFile['ok']) {
+                    $errors[] = "{$label}: " . $valFile['error'];
+                } else {
+                    $validatedUploads[$fid] = $valFile;
+                }
+            }
+
+            if ($isFinalSubmit && $isRequired && !$hasNewFile && !isset($existingFiles[$fid])) {
+                $errors[] = "{$label} is required. Please upload a valid file.";
+            }
+            continue;
+        }
+
+        // Handle checkbox arrays
+        if ($ftype === 'checkbox') {
+            $selected = is_array($rawVal) ? $rawVal : [];
+            $allowedOpts = parse_field_options($f['options'] ?? '');
+            $filtered = [];
+            foreach ($selected as $item) {
+                $itemStr = trim((string)$item);
+                if ($itemStr !== '' && (empty($allowedOpts) || in_array($itemStr, $allowedOpts, true))) {
+                    $filtered[] = $itemStr;
+                }
+            }
+            if ($isFinalSubmit && $isRequired && empty($filtered)) {
+                $errors[] = "{$label} requires at least one selection.";
+            }
+            $cleanedValues[$fid] = json_encode(array_values($filtered), JSON_UNESCAPED_UNICODE);
+            continue;
+        }
+
+        // Scalar values
+        $valStr = is_array($rawVal) ? '' : trim((string)$rawVal);
+
+        if ($ftype === 'richtext') {
+            $valStr = sanitize_rich_html($valStr);
+            $plainCheck = trim(strip_tags(str_replace('&nbsp;', ' ', $valStr)));
+            if ($isFinalSubmit && $isRequired && $plainCheck === '') {
+                $errors[] = "{$label} is required.";
+            }
+            $cleanedValues[$fid] = $valStr;
+            continue;
+        }
+
+        if ($isFinalSubmit && $isRequired && $valStr === '') {
+            $errors[] = "{$label} is required.";
+            $cleanedValues[$fid] = $valStr;
+            continue;
+        }
+
+        // Type-specific validation when non-empty
+        if ($valStr !== '') {
+            if ($ftype === 'email' && !filter_var($valStr, FILTER_VALIDATE_EMAIL)) {
+                $errors[] = "{$label} must be a valid email address.";
+            } elseif ($ftype === 'number' && !is_numeric($valStr)) {
+                $errors[] = "{$label} must be a valid numeric value.";
+            } elseif ($ftype === 'date') {
+                $dt = DateTime::createFromFormat('Y-m-d', $valStr);
+                if (!$dt || $dt->format('Y-m-d') !== $valStr) {
+                    $errors[] = "{$label} must be a valid date (YYYY-MM-DD).";
+                }
+            } elseif ($ftype === 'yes_no' && !in_array($valStr, ['Yes', 'No'], true)) {
+                $errors[] = "{$label} has an invalid option.";
+            } elseif (in_array($ftype, ['select', 'radio'], true)) {
+                $allowedOpts = parse_field_options($f['options'] ?? '');
+                if (!empty($allowedOpts) && !in_array($valStr, $allowedOpts, true)) {
+                    $errors[] = "{$label} contains an invalid selection.";
+                }
+            }
+        }
+
+        $cleanedValues[$fid] = $valStr;
+    }
+
+    if (!empty($errors)) {
+        return [
+            'ok'            => false,
+            'errors'        => $errors,
+            'submission_id' => $existingSub ? (int)$existingSub['id'] : null,
+            'status'        => $existingSub['status'] ?? 'draft',
+        ];
+    }
+
+    $now = date('Y-m-d H:i:s');
+    $newStatus = $isFinalSubmit ? 'submitted' : 'draft';
+    $isEditable = $isFinalSubmit ? 0 : 1;
+    $submittedAt = $isFinalSubmit ? $now : ($existingSub['submitted_at'] ?? null);
+
+    $db->beginTransaction();
+    try {
+        if ($existingSub) {
+            $subId = (int)$existingSub['id'];
+            $stmtUp = $db->prepare("
+                UPDATE form_submissions
+                SET form_id = :fid, status = :status, is_editable = :edit, submitted_at = :sat, updated_at = :uat
+                WHERE id = :id
+            ");
+            $stmtUp->execute([
+                ':fid'    => $form['id'],
+                ':status' => $newStatus,
+                ':edit'   => $isEditable,
+                ':sat'    => $submittedAt,
+                ':uat'    => $now,
+                ':id'     => $subId,
+            ]);
+        } else {
+            $stmtIns = $db->prepare("
+                INSERT INTO form_submissions (form_id, module_id, user_id, status, is_editable, submitted_at, created_at, updated_at)
+                VALUES (:fid, :mid, :uid, :status, :edit, :sat, :cat, :uat)
+            ");
+            $stmtIns->execute([
+                ':fid'    => $form['id'],
+                ':mid'    => $module['id'],
+                ':uid'    => $userId,
+                ':status' => $newStatus,
+                ':edit'   => $isEditable,
+                ':sat'    => $submittedAt,
+                ':cat'    => $now,
+                ':uat'    => $now,
+            ]);
+            $subId = (int)$db->lastInsertId();
+        }
+
+        // Upsert values for all non-file fields
+        $stmtChkVal = $db->prepare("SELECT id FROM form_submission_values WHERE submission_id = :sid AND field_id = :fid LIMIT 1");
+        $stmtUpVal  = $db->prepare("UPDATE form_submission_values SET field_value = :val, updated_at = :uat WHERE id = :id");
+        $stmtInsVal = $db->prepare("INSERT INTO form_submission_values (submission_id, field_id, field_value, created_at, updated_at) VALUES (:sid, :fid, :val, :cat, :uat)");
+
+        foreach ($cleanedValues as $fid => $val) {
+            $stmtChkVal->execute([':sid' => $subId, ':fid' => $fid]);
+            $valId = $stmtChkVal->fetchColumn();
+            if ($valId) {
+                $stmtUpVal->execute([':val' => $val, ':uat' => $now, ':id' => $valId]);
+            } else {
+                $stmtInsVal->execute([':sid' => $subId, ':fid' => $fid, ':val' => $val, ':cat' => $now, ':uat' => $now]);
+            }
+        }
+
+        // Handle removed files
+        if (!empty($filesToRemove)) {
+            $stmtGetRem = $db->prepare("SELECT * FROM form_submission_files WHERE submission_id = :sid AND field_id = :fid");
+            $stmtDelRem = $db->prepare("DELETE FROM form_submission_files WHERE submission_id = :sid AND field_id = :fid");
+            foreach ($filesToRemove as $rfid) {
+                $stmtGetRem->execute([':sid' => $subId, ':fid' => $rfid]);
+                foreach ($stmtGetRem->fetchAll() as $oldFile) {
+                    $absOld = BASE_PATH . '/' . ltrim($oldFile['file_path'], '/');
+                    if (is_file($absOld)) {
+                        @unlink($absOld);
+                    }
+                }
+                $stmtDelRem->execute([':sid' => $subId, ':fid' => $rfid]);
+            }
+        }
+
+        // Handle new validated file uploads
+        if (!empty($validatedUploads)) {
+            $baseUploadDir = ensure_uploads_security();
+            $subFolder = $baseUploadDir . '/' . $subId;
+            if (!is_dir($subFolder)) {
+                @mkdir($subFolder, 0755, true);
+            }
+
+            $stmtOldFile = $db->prepare("SELECT * FROM form_submission_files WHERE submission_id = :sid AND field_id = :fid");
+            $stmtDelOld  = $db->prepare("DELETE FROM form_submission_files WHERE submission_id = :sid AND field_id = :fid");
+            $stmtInsFile = $db->prepare("
+                INSERT INTO form_submission_files (submission_id, field_id, original_name, stored_name, file_path, mime_type, file_size, uploaded_at)
+                VALUES (:sid, :fid, :oname, :sname, :fpath, :mime, :fsize, :uat)
+            ");
+
+            foreach ($validatedUploads as $fid => $uInfo) {
+                // Remove previous file for this field if replaced
+                $stmtOldFile->execute([':sid' => $subId, ':fid' => $fid]);
+                foreach ($stmtOldFile->fetchAll() as $oldRow) {
+                    $absOld = BASE_PATH . '/' . ltrim($oldRow['file_path'], '/');
+                    if (is_file($absOld)) {
+                        @unlink($absOld);
+                    }
+                }
+                $stmtDelOld->execute([':sid' => $subId, ':fid' => $fid]);
+
+                $storedName = 'f' . $fid . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(6)) . '.' . $uInfo['ext'];
+                $relPath = 'uploads/submissions/' . $subId . '/' . $storedName;
+                $destPath = BASE_PATH . '/' . $relPath;
+
+                if (!@move_uploaded_file($uInfo['tmp_name'], $destPath)) {
+                    // Fallback copy if tested in non-SAPI or CLI environment
+                    if (!@copy($uInfo['tmp_name'], $destPath)) {
+                        throw new Exception("Unable to store uploaded file for field ID {$fid}.");
+                    }
+                }
+
+                $stmtInsFile->execute([
+                    ':sid'   => $subId,
+                    ':fid'   => $fid,
+                    ':oname' => $uInfo['original_name'],
+                    ':sname' => $storedName,
+                    ':fpath' => $relPath,
+                    ':mime'  => $uInfo['mime'],
+                    ':fsize' => $uInfo['size'],
+                    ':uat'   => $now,
+                ]);
+
+                // Also sync filename reference in form_submission_values
+                $stmtChkVal->execute([':sid' => $subId, ':fid' => $fid]);
+                $valId = $stmtChkVal->fetchColumn();
+                if ($valId) {
+                    $stmtUpVal->execute([':val' => $uInfo['original_name'], ':uat' => $now, ':id' => $valId]);
+                } else {
+                    $stmtInsVal->execute([':sid' => $subId, ':fid' => $fid, ':val' => $uInfo['original_name'], ':cat' => $now, ':uat' => $now]);
+                }
+            }
+        }
+
+        $db->commit();
+
+        return [
+            'ok'            => true,
+            'errors'        => [],
+            'submission_id' => $subId,
+            'status'        => $newStatus,
+        ];
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        return [
+            'ok'            => false,
+            'errors'        => ['Failed to save submission: ' . $e->getMessage()],
+            'submission_id' => $existingSub ? (int)$existingSub['id'] : null,
+            'status'        => $existingSub['status'] ?? 'draft',
+        ];
+    }
+}

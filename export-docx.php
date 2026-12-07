@@ -1,0 +1,138 @@
+<?php
+/**
+ * DOCX Export Endpoint
+ * Supports single submission DOCX, bulk selected submissions DOCX, and all module submissions DOCX.
+ */
+require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/form_helpers.php';
+require_once __DIR__ . '/includes/DocxGenerator.php';
+
+require_login();
+$user = get_current_user_data();
+$db = getDb();
+
+$submissionId  = !empty($_REQUEST['submission_id']) ? (int)$_REQUEST['submission_id'] : 0;
+$moduleId      = !empty($_REQUEST['module_id']) ? (int)$_REQUEST['module_id'] : 0;
+$submissionIds = $_REQUEST['submission_ids'] ?? [];
+$exportAll     = !empty($_REQUEST['export_all']);
+
+$bundles = [];
+$docTitle = 'Submissions';
+$filename = 'submission_export_' . date('Ymd_His') . '.docx';
+
+if ($submissionId > 0) {
+    // Single submission export
+    $bundle = get_submission_bundle($db, $submissionId);
+    if (!$bundle) {
+        http_response_code(404);
+        exit('Submission not found.');
+    }
+
+    if (!is_admin() && (int)$bundle['submission']['user_id'] !== (int)$user['id']) {
+        http_response_code(403);
+        exit('Access denied.');
+    }
+
+    $bundles[] = $bundle;
+    $sub = $bundle['submission'];
+    $docTitle = $sub['module_name'];
+    $safeUser = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $sub['user_name']);
+    $filename = format_submission_code((int)$sub['id']) . '_' . trim($safeUser, '_') . '.docx';
+} elseif (!empty($submissionIds) && is_array($submissionIds)) {
+    // Bulk selected submissions export (Admin only)
+    require_admin();
+    $cleanIds = array_values(array_unique(array_filter(array_map('intval', $submissionIds), fn($id) => $id > 0)));
+    if (empty($cleanIds)) {
+        redirect('module-submissions.php' . ($moduleId ? '?module_id=' . $moduleId . '&error=' : '?error=') . urlencode('Please select at least one submission to export.'));
+    }
+
+    foreach ($cleanIds as $sid) {
+        $bundle = get_submission_bundle($db, $sid);
+        if ($bundle) {
+            $bundles[] = $bundle;
+        }
+    }
+
+    if (empty($bundles)) {
+        redirect('module-submissions.php' . ($moduleId ? '?module_id=' . $moduleId . '&error=' : '?error=') . urlencode('No matching submissions found.'));
+    }
+
+    $docTitle = $bundles[0]['submission']['module_name'];
+    $safeMod = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $bundles[0]['submission']['module_code'] ?? 'MODULE');
+    $filename = $safeMod . '_Selected_Submissions_' . date('Ymd_His') . '.docx';
+} elseif ($exportAll && $moduleId > 0) {
+    // Export all submissions of a module (optionally filtered) (Admin only)
+    require_admin();
+
+    $stmtMod = $db->prepare("SELECT * FROM modules WHERE id = :id LIMIT 1");
+    $stmtMod->execute([':id' => $moduleId]);
+    $module = $stmtMod->fetch();
+    if (!$module) {
+        redirect('modules.php?error=Module+not+found');
+    }
+
+    $sql = "
+        SELECT s.id
+        FROM form_submissions s
+        JOIN users u ON s.user_id = u.id
+        WHERE s.module_id = :mid
+    ";
+    $params = [':mid' => $moduleId];
+
+    $status = trim($_REQUEST['status'] ?? '');
+    if (in_array($status, ['draft', 'submitted', 'reopened'], true)) {
+        $sql .= " AND s.status = :status";
+        $params[':status'] = $status;
+    }
+
+    $search = trim($_REQUEST['q'] ?? '');
+    if ($search !== '') {
+        $sql .= " AND (u.full_name LIKE :q OR u.email LIKE :q)";
+        $params[':q'] = '%' . $search . '%';
+    }
+
+    $sql .= " ORDER BY s.updated_at DESC, s.id DESC";
+    $stmtIds = $db->prepare($sql);
+    $stmtIds->execute($params);
+    $ids = $stmtIds->fetchAll(PDO::FETCH_COLUMN);
+
+    foreach ($ids as $sid) {
+        $bundle = get_submission_bundle($db, (int)$sid);
+        if ($bundle) {
+            $bundles[] = $bundle;
+        }
+    }
+
+    if (empty($bundles)) {
+        redirect('module-submissions.php?module_id=' . $moduleId . '&error=' . urlencode('No submissions available to export for this module.'));
+    }
+
+    $docTitle = $module['name'];
+    $safeMod = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $module['code']);
+    $filename = $safeMod . '_All_Submissions_' . date('Ymd_His') . '.docx';
+} else {
+    http_response_code(400);
+    exit('Invalid export request.');
+}
+
+try {
+    $generator = new DocxGenerator(APP_NAME);
+    $docxBinary = $generator->generateFromBundles($bundles, $docTitle);
+
+    if (ob_get_length()) {
+        ob_end_clean();
+    }
+
+    header('Content-Description: File Transfer');
+    header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Content-Length: ' . strlen($docxBinary));
+    header('Cache-Control: private, must-revalidate');
+    header('Pragma: public');
+
+    echo $docxBinary;
+    exit;
+} catch (Throwable $e) {
+    http_response_code(500);
+    exit('Failed to generate DOCX document: ' . htmlspecialchars($e->getMessage()));
+}

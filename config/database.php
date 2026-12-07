@@ -1,0 +1,738 @@
+<?php
+/**
+ * Database Connection using PDO
+ * Connects to MySQL with prepared statements and provides an automated SQLite fallback.
+ * Includes non-destructive schema migration for Dynamic Form Builder tables.
+ */
+
+require_once __DIR__ . '/constants.php';
+
+$GLOBALS['arms_db_error'] = null;
+
+function get_db_error(): ?string {
+    return $GLOBALS['arms_db_error'] ?? null;
+}
+
+function getDb(): ?PDO {
+    static $pdo = null;
+    if ($pdo !== null) {
+        return $pdo;
+    }
+
+    $configFile = __DIR__ . '/db_config.php';
+    $config = file_exists($configFile) ? (include $configFile) : [];
+
+    $driver = $config['driver'] ?? 'auto';
+    $mysql = $config['mysql'] ?? [
+        'host'     => getenv('DB_HOST') ?: 'localhost',
+        'port'     => getenv('DB_PORT') ?: '3306',
+        'database' => getenv('DB_NAME') ?: 'annual_report_db',
+        'username' => getenv('DB_USER') ?: 'root',
+        'password' => getenv('DB_PASS') ?: '',
+        'charset'  => 'utf8mb4',
+    ];
+    $sqliteConfig = $config['sqlite'] ?? [
+        'path' => BASE_PATH . '/data/database.sqlite',
+    ];
+
+    $options = [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ];
+
+    $mysqlError = null;
+
+    // 1. Attempt MySQL connection if driver is 'auto' or 'mysql'
+    if ($driver === 'auto' || $driver === 'mysql') {
+        try {
+            $dsn = "mysql:host={$mysql['host']};port={$mysql['port']};dbname={$mysql['database']};charset={$mysql['charset']}";
+            $pdo = new PDO($dsn, $mysql['username'], $mysql['password'], $options);
+            ensureMySqlSchema($pdo);
+            ensureUserProfileColumns($pdo, 'mysql');
+            ensureDepartmentSchema($pdo, 'mysql');
+            ensureDynamicFormsSchema($pdo, 'mysql');
+            return $pdo;
+        } catch (Throwable $e) {
+            $mysqlError = $e->getMessage();
+
+            $altHost = ($mysql['host'] === 'localhost') ? '127.0.0.1' : (($mysql['host'] === '127.0.0.1') ? 'localhost' : null);
+            if ($altHost) {
+                try {
+                    $dsn2 = "mysql:host={$altHost};port={$mysql['port']};dbname={$mysql['database']};charset={$mysql['charset']}";
+                    $pdo = new PDO($dsn2, $mysql['username'], $mysql['password'], $options);
+                    ensureMySqlSchema($pdo);
+                    ensureUserProfileColumns($pdo, 'mysql');
+                    ensureDepartmentSchema($pdo, 'mysql');
+                    ensureDynamicFormsSchema($pdo, 'mysql');
+                    return $pdo;
+                } catch (Throwable $e2) {
+                    // ignore secondary host try
+                }
+            }
+
+            if ($driver === 'mysql') {
+                $GLOBALS['arms_db_error'] = "MySQL Connection Error: " . $mysqlError;
+                return null;
+            }
+        }
+    }
+
+    // 2. Fallback to SQLite (zero-config local database)
+    $sqliteError = null;
+    try {
+        if (!extension_loaded('pdo_sqlite')) {
+            throw new Exception("The PHP PDO SQLite extension (pdo_sqlite) is not enabled on this server.");
+        }
+
+        $sqlitePath = $sqliteConfig['path'] ?? (BASE_PATH . '/data/database.sqlite');
+        $dataDir = dirname($sqlitePath);
+
+        if (!is_dir($dataDir)) {
+            @mkdir($dataDir, 0777, true);
+        }
+
+        if (!is_writable($dataDir) && !is_writable($sqlitePath)) {
+            $sqlitePath = sys_get_temp_dir() . '/arms_database.sqlite';
+        }
+
+        $pdo = new PDO("sqlite:" . $sqlitePath, null, null, $options);
+        $pdo->exec("PRAGMA foreign_keys = ON;");
+
+        initSqliteSchema($pdo);
+        ensureUserProfileColumns($pdo, 'sqlite');
+        ensureDepartmentSchema($pdo, 'sqlite');
+        ensureDynamicFormsSchema($pdo, 'sqlite');
+        return $pdo;
+    } catch (Throwable $e) {
+        $sqliteError = $e->getMessage();
+    }
+
+    $diag = "Database Connection Failed.\n";
+    if ($mysqlError) {
+        $diag .= "• MySQL ({$mysql['host']}:{$mysql['port']}/{$mysql['database']}): {$mysqlError}\n";
+    }
+    if ($sqliteError) {
+        $diag .= "• SQLite fallback: {$sqliteError}\n";
+    }
+    $diag .= "Please check config/db_config.php to configure your database credentials.";
+
+    $GLOBALS['arms_db_error'] = $diag;
+    error_log($diag);
+    return null;
+}
+
+/**
+ * Ensures MySQL tables exist; auto-initializes if fresh database.
+ */
+function ensureMySqlSchema(PDO $pdo): void {
+    try {
+        $check = $pdo->query("SHOW TABLES LIKE 'users'");
+        if ($check && $check->rowCount() > 0) {
+            return;
+        }
+        $sqlFile = BASE_PATH . '/database.sql';
+        if (file_exists($sqlFile)) {
+            $sql = file_get_contents($sqlFile);
+            $pdo->exec($sql);
+        }
+    } catch (Throwable $e) {
+        error_log("Failed to auto-initialize MySQL schema: " . $e->getMessage());
+    }
+}
+
+/**
+ * Non-destructive migration ensuring users table has profile & approval columns.
+ */
+function ensureUserProfileColumns(PDO $pdo, string $driver): void {
+    try {
+        $existingCols = [];
+        if ($driver === 'mysql') {
+            $cols = $pdo->query("SHOW COLUMNS FROM users")->fetchAll();
+            foreach ($cols as $c) {
+                $existingCols[] = strtolower($c['Field']);
+            }
+            $alterMap = [
+                'department_id'   => "ALTER TABLE users ADD COLUMN department_id INT UNSIGNED NULL AFTER designation",
+                'department'      => "ALTER TABLE users ADD COLUMN department VARCHAR(150) NULL AFTER department_id",
+                'phone'           => "ALTER TABLE users ADD COLUMN phone VARCHAR(30) NULL AFTER department",
+                'approval_status' => "ALTER TABLE users ADD COLUMN approval_status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'approved' AFTER is_active",
+                'approved_by'     => "ALTER TABLE users ADD COLUMN approved_by INT UNSIGNED NULL AFTER approval_status",
+                'approved_at'     => "ALTER TABLE users ADD COLUMN approved_at DATETIME NULL AFTER approved_by",
+                'updated_at'      => "ALTER TABLE users ADD COLUMN updated_at DATETIME NULL AFTER created_at",
+            ];
+        } else {
+            $cols = $pdo->query("PRAGMA table_info(users)")->fetchAll();
+            foreach ($cols as $c) {
+                $existingCols[] = strtolower($c['name']);
+            }
+            $alterMap = [
+                'department_id'   => "ALTER TABLE users ADD COLUMN department_id INTEGER NULL",
+                'department'      => "ALTER TABLE users ADD COLUMN department TEXT NULL",
+                'phone'           => "ALTER TABLE users ADD COLUMN phone TEXT NULL",
+                'approval_status' => "ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'",
+                'approved_by'     => "ALTER TABLE users ADD COLUMN approved_by INTEGER NULL",
+                'approved_at'     => "ALTER TABLE users ADD COLUMN approved_at DATETIME NULL",
+                'updated_at'      => "ALTER TABLE users ADD COLUMN updated_at DATETIME NULL",
+            ];
+        }
+
+        foreach ($alterMap as $col => $sql) {
+            if (!in_array($col, $existingCols, true)) {
+                $pdo->exec($sql);
+            }
+        }
+    } catch (Throwable $e) {
+        error_log("User Profile Migration Notice: " . $e->getMessage());
+    }
+}
+
+/**
+ * Non-destructive migration for Departments and Department Module Assignments.
+ * Seeds default departments on first run and migrates existing users/assignments cleanly.
+ */
+function ensureDepartmentSchema(PDO $pdo, string $driver): void {
+    try {
+        if ($driver === 'mysql') {
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS departments (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(150) NOT NULL UNIQUE,
+                code VARCHAR(50) NOT NULL UNIQUE,
+                description TEXT NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+            CREATE TABLE IF NOT EXISTS department_module_assignments (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                department_id INT UNSIGNED NOT NULL,
+                module_id INT UNSIGNED NOT NULL,
+                assigned_by INT UNSIGNED NULL,
+                assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uq_dept_module (department_id, module_id),
+                CONSTRAINT fk_dma_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE,
+                CONSTRAINT fk_dma_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+                CONSTRAINT fk_dma_assigned_by FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            ");
+
+            // Ensure legacy departments table has description & updated_at
+            $deptCols = [];
+            foreach ($pdo->query("SHOW COLUMNS FROM departments")->fetchAll() as $c) {
+                $deptCols[] = strtolower($c['Field']);
+            }
+            if (!in_array('description', $deptCols, true)) {
+                $pdo->exec("ALTER TABLE departments ADD COLUMN description TEXT NULL AFTER code");
+            }
+            if (!in_array('updated_at', $deptCols, true)) {
+                $pdo->exec("ALTER TABLE departments ADD COLUMN updated_at DATETIME NULL AFTER created_at");
+            }
+        } else {
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS departments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                code TEXT NOT NULL UNIQUE,
+                description TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS department_module_assignments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                department_id INTEGER NOT NULL,
+                module_id INTEGER NOT NULL,
+                assigned_by INTEGER NULL,
+                assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(department_id, module_id),
+                FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE,
+                FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+                FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE SET NULL
+            );
+            ");
+        }
+
+        // Seed initial Departments if empty
+        $deptCount = (int)$pdo->query("SELECT COUNT(*) FROM departments")->fetchColumn();
+        if ($deptCount === 0) {
+            $now = date('Y-m-d H:i:s');
+            $insDept = $pdo->prepare("INSERT INTO departments (name, code, description, is_active, created_at, updated_at) VALUES (:name, :code, :desc, 1, :cat, :uat)");
+            $seedDepts = [
+                ['Computer Science & Engineering', 'DEPT_CSE', 'Computing systems, AI, and software engineering.'],
+                ['Mechanical Engineering', 'DEPT_MECH', 'Thermal sciences, robotics, and manufacturing.'],
+                ['Applied Research & Sciences', 'DEPT_ARS', 'Interdisciplinary scientific research and patents.'],
+                ['Directorate of Research', 'DEPT_DOR', 'Central annual report coordination and governance.'],
+            ];
+            foreach ($seedDepts as $dp) {
+                $insDept->execute([':name' => $dp[0], ':code' => $dp[1], ':desc' => $dp[2], ':cat' => $now, ':uat' => $now]);
+            }
+        }
+
+        // Link existing users who do not have a department_id yet
+        $unlinkedUsers = $pdo->query("SELECT id, email, designation, department FROM users WHERE department_id IS NULL")->fetchAll();
+        if (!empty($unlinkedUsers)) {
+            $allDepts = $pdo->query("SELECT id, name, code FROM departments ORDER BY id ASC")->fetchAll();
+            if (!empty($allDepts)) {
+                $deptByCode = [];
+                foreach ($allDepts as $d) {
+                    $deptByCode[$d['code']] = $d;
+                }
+                $updUser = $pdo->prepare("UPDATE users SET department_id = :did, department = :dname WHERE id = :uid");
+                foreach ($unlinkedUsers as $u) {
+                    $hay = strtolower(($u['designation'] ?? '') . ' ' . ($u['department'] ?? '') . ' ' . ($u['email'] ?? ''));
+                    $chosen = null;
+                    if (strpos($hay, 'computer') !== false || strpos($hay, 'ananya') !== false) {
+                        $chosen = $deptByCode['DEPT_CSE'] ?? $allDepts[0];
+                    } elseif (strpos($hay, 'mechanical') !== false || strpos($hay, 'rajesh') !== false) {
+                        $chosen = $deptByCode['DEPT_MECH'] ?? $allDepts[0];
+                    } elseif (strpos($hay, 'scientist') !== false || strpos($hay, 'vikram') !== false) {
+                        $chosen = $deptByCode['DEPT_ARS'] ?? $allDepts[0];
+                    } elseif (strpos($hay, 'jdr') !== false || strpos($hay, 'director') !== false) {
+                        $chosen = $deptByCode['DEPT_DOR'] ?? $allDepts[0];
+                    } else {
+                        foreach ($allDepts as $d) {
+                            if (!empty($u['department']) && stripos($d['name'], $u['department']) !== false) {
+                                $chosen = $d;
+                                break;
+                            }
+                        }
+                    }
+                    if ($chosen) {
+                        $updUser->execute([':did' => $chosen['id'], ':dname' => $chosen['name'], ':uid' => $u['id']]);
+                    }
+                }
+            }
+        }
+
+        // Migrate legacy user_module_assignments into department_module_assignments if table is empty
+        $dmaCount = (int)$pdo->query("SELECT COUNT(*) FROM department_module_assignments")->fetchColumn();
+        if ($dmaCount === 0) {
+            if ($driver === 'mysql') {
+                $hasLegacyUma = $pdo->query("SHOW TABLES LIKE 'user_module_assignments'")->rowCount() > 0;
+            } else {
+                $hasLegacyUma = (bool)$pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='user_module_assignments'")->fetchColumn();
+            }
+
+            if ($hasLegacyUma) {
+                $legacyPairs = $pdo->query("
+                    SELECT DISTINCT u.department_id, uma.module_id, uma.assigned_by
+                    FROM user_module_assignments uma
+                    JOIN users u ON u.id = uma.user_id
+                    WHERE u.department_id IS NOT NULL
+                ")->fetchAll();
+
+                if (!empty($legacyPairs)) {
+                    $now = date('Y-m-d H:i:s');
+                    $insDma = $pdo->prepare("
+                        INSERT INTO department_module_assignments (department_id, module_id, assigned_by, assigned_at)
+                        VALUES (:did, :mid, :aby, :at)
+                    ");
+                    $seen = [];
+                    foreach ($legacyPairs as $lp) {
+                        $key = $lp['department_id'] . ':' . $lp['module_id'];
+                        if (isset($seen[$key])) {
+                            continue;
+                        }
+                        $seen[$key] = true;
+                        try {
+                            $insDma->execute([
+                                ':did' => $lp['department_id'],
+                                ':mid' => $lp['module_id'],
+                                ':aby' => $lp['assigned_by'],
+                                ':at'  => $now,
+                            ]);
+                        } catch (Throwable $e) {
+                            // Ignore duplicate
+                        }
+                    }
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log("Department Migration Notice: " . $e->getMessage());
+    }
+}
+
+/**
+ * Bootstraps base core tables on SQLite without modifying existing records.
+ */
+function initSqliteSchema(PDO $pdo): void {
+    $schema = "
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        role TEXT NOT NULL DEFAULT 'USER',
+        full_name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        designation TEXT,
+        department_id INTEGER NULL,
+        department TEXT,
+        phone TEXT,
+        is_active INTEGER DEFAULT 1,
+        approval_status TEXT NOT NULL DEFAULT 'approved',
+        approved_by INTEGER NULL,
+        approved_at DATETIME NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS modules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT,
+        icon TEXT DEFAULT 'bi-box-seam',
+        is_active INTEGER DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS user_module_assignments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        module_id INTEGER NOT NULL,
+        assigned_by INTEGER,
+        assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(user_id, module_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+        FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS module_fields (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        module_id INTEGER NOT NULL,
+        field_type TEXT NOT NULL,
+        field_label TEXT NOT NULL,
+        field_name TEXT NOT NULL,
+        placeholder TEXT,
+        options TEXT,
+        is_required INTEGER DEFAULT 0,
+        order_index INTEGER DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS module_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        module_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        data_json TEXT NOT NULL,
+        status TEXT DEFAULT 'submitted',
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(module_id, user_id),
+        FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    ";
+
+    $pdo->exec($schema);
+
+    $checkUsers = $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
+    if ((int)$checkUsers === 0) {
+        $passHash = password_hash('admin123', PASSWORD_DEFAULT);
+
+        $pdo->exec("
+        INSERT OR IGNORE INTO users (id, role, full_name, email, password_hash, designation) VALUES 
+        (1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '{$passHash}', 'Joint Director of Research (Admin)'),
+        (2, 'USER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '{$passHash}', 'Associate Professor (Computer Science)'),
+        (3, 'USER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '{$passHash}', 'Professor (Mechanical Engineering)'),
+        (4, 'USER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '{$passHash}', 'Senior Research Scientist');
+
+        INSERT OR IGNORE INTO modules (id, code, name, description, icon) VALUES 
+        (1, 'MOD_REPORTS', 'Institutional Introduction & Overview', 'Executive summary, leadership statement, and vision narrative.', 'bi-journal-richtext'),
+        (2, 'MOD_RESEARCH', 'Research Achievements & Papers', 'Catalog of peer-reviewed articles, citations, and patent filings.', 'bi-mortarboard-fill'),
+        (3, 'MOD_DEPTS', 'Departmental Progress Dossier', 'Department progress summaries, laboratory updates, and milestones.', 'bi-diagram-3-fill'),
+        (4, 'MOD_GRANTS', 'Sponsored Research Grants', 'Sponsored research projects, funding agencies, and budget sanctions.', 'bi-cash-coin'),
+        (5, 'MOD_INFRA', 'Infrastructure & Capital Projects', 'Laboratories, computing clusters, equipment additions, and expansions.', 'bi-buildings-fill');
+
+        INSERT OR IGNORE INTO user_module_assignments (user_id, module_id, assigned_by) VALUES 
+        (2, 1, 1),
+        (2, 2, 1),
+        (2, 4, 1),
+        (3, 1, 1),
+        (3, 3, 1),
+        (4, 2, 1);
+
+        INSERT OR IGNORE INTO module_fields (id, module_id, field_type, field_label, field_name, placeholder, options, is_required, order_index) VALUES 
+        (1, 1, 'heading', '1.0 Institutional Executive Overview', 'head_intro_1', '', '', 0, 1),
+        (2, 1, 'subheading', 'Please provide a comprehensive narrative describing the academic achievements, milestones, and strategic trajectory for the reporting period.', 'sub_intro_1', '', '', 0, 2),
+        (3, 1, 'richtext', 'Executive Narrative & Leadership Vision', 'exec_narrative', 'Draft your comprehensive leadership narrative here using headings, bullet points, and tables...', '', 1, 3),
+        (4, 1, 'heading', '2.0 Academic Period Metadata', 'head_intro_2', '', '', 0, 4),
+        (5, 1, 'text', 'Reporting Academic Year', 'academic_year', 'e.g. 2024–2025', '', 1, 5),
+        (6, 1, 'date', 'Submission / Clearance Date', 'submission_date', '', '', 0, 6);
+
+        INSERT OR IGNORE INTO module_fields (id, module_id, field_type, field_label, field_name, placeholder, options, is_required, order_index) VALUES 
+        (7, 2, 'heading', '1.0 Publication / Patent Submission', 'head_res_1', '', '', 0, 1),
+        (8, 2, 'subheading', 'Submit details of indexed publications, granted patents, or high-impact conference proceedings.', 'sub_res_1', '', '', 0, 2),
+        (9, 2, 'text', 'Title of Publication or Patent', 'pub_title', 'e.g. Scalable Transformer Architectures for Edge Microcontrollers', '', 1, 3),
+        (10, 2, 'text', 'Principal Author / Investigator', 'lead_author', 'e.g. Dr. Ananya Sharma', '', 1, 4),
+        (11, 2, 'select', 'Achievement Category', 'category', '', 'Journal Publication (Q1/SCI),Conference Proceeding (IEEE/ACM),Patent Granted,Patent Filed,Research Book / Chapter', 1, 5),
+        (12, 2, 'number', 'Impact Factor or Patent Number', 'impact_or_num', 'e.g. 6.85', '', 0, 6),
+        (13, 2, 'richtext', 'Abstract & Research Significance', 'abstract_text', 'Provide a detailed summary of the research methodology and findings...', '', 1, 7);
+
+        INSERT OR IGNORE INTO module_submissions (id, module_id, user_id, data_json, status) VALUES 
+        (1, 1, 2, '{\"exec_narrative\":\"<p>The academic year 2024–2025 witnessed remarkable growth across interdisciplinary computing and clean technologies. Departmental research funding reached all-time milestones with 12 international collaborations.</p>\",\"academic_year\":\"2024-2025\",\"submission_date\":\"2025-05-15\"}', 'submitted');
+        ");
+    }
+}
+
+/**
+ * Non-destructive migration creating the Dynamic Form Builder schema
+ * (forms, form_fields, form_submissions, form_submission_values, form_submission_files)
+ * and migrating any existing module_fields / module_submissions cleanly.
+ */
+function ensureDynamicFormsSchema(PDO $pdo, string $driver): void {
+    try {
+        if ($driver === 'mysql') {
+            $check = $pdo->query("SHOW TABLES LIKE 'forms'");
+            if (!$check || $check->rowCount() === 0) {
+                $migFile = BASE_PATH . '/migrations/001_dynamic_forms.sql';
+                if (file_exists($migFile)) {
+                    $pdo->exec(file_get_contents($migFile));
+                }
+            }
+        } else {
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS forms (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                module_id INTEGER NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                description TEXT,
+                status TEXT NOT NULL DEFAULT 'draft',
+                created_by INTEGER,
+                published_at DATETIME,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+                FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS form_fields (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                form_id INTEGER NOT NULL,
+                field_type TEXT NOT NULL,
+                field_label TEXT NOT NULL,
+                field_name TEXT NOT NULL,
+                placeholder TEXT,
+                help_text TEXT,
+                options TEXT,
+                default_value TEXT,
+                is_required INTEGER NOT NULL DEFAULT 0,
+                field_order INTEGER NOT NULL DEFAULT 1,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(form_id, field_name),
+                FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS form_submissions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                form_id INTEGER NOT NULL,
+                module_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'draft',
+                is_editable INTEGER NOT NULL DEFAULT 1,
+                submitted_at DATETIME,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(module_id, user_id),
+                FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE,
+                FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS form_submission_values (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                submission_id INTEGER NOT NULL,
+                field_id INTEGER NOT NULL,
+                field_value TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(submission_id, field_id),
+                FOREIGN KEY (submission_id) REFERENCES form_submissions(id) ON DELETE CASCADE,
+                FOREIGN KEY (field_id) REFERENCES form_fields(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS form_submission_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                submission_id INTEGER NOT NULL,
+                field_id INTEGER NOT NULL,
+                original_name TEXT NOT NULL,
+                stored_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                file_size INTEGER NOT NULL DEFAULT 0,
+                uploaded_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (submission_id) REFERENCES form_submissions(id) ON DELETE CASCADE,
+                FOREIGN KEY (field_id) REFERENCES form_fields(id) ON DELETE CASCADE
+            );
+            ");
+        }
+
+        migrateLegacyModuleForms($pdo, $driver);
+    } catch (Throwable $e) {
+        error_log("Dynamic Forms Schema Error: " . $e->getMessage());
+    }
+}
+
+/**
+ * Idempotently migrates legacy module_fields & module_submissions into the new
+ * forms / form_fields / form_submissions / form_submission_values tables.
+ */
+function migrateLegacyModuleForms(PDO $pdo, string $driver): void {
+    try {
+        // Check if legacy module_fields table exists
+        if ($driver === 'mysql') {
+            $hasLegacy = $pdo->query("SHOW TABLES LIKE 'module_fields'")->rowCount() > 0;
+        } else {
+            $hasLegacy = (bool)$pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='module_fields'")->fetchColumn();
+        }
+        if (!$hasLegacy) {
+            return;
+        }
+
+        // Find modules that have legacy module_fields but do NOT yet have a row in forms
+        $modulesToMigrate = $pdo->query("
+            SELECT DISTINCT m.id, m.name, m.description
+            FROM modules m
+            JOIN module_fields mf ON mf.module_id = m.id
+            LEFT JOIN forms f ON f.module_id = m.id
+            WHERE f.id IS NULL
+        ")->fetchAll();
+
+        if (empty($modulesToMigrate)) {
+            return;
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $adminId = $pdo->query("SELECT id FROM users WHERE role = 'JDR' ORDER BY id ASC LIMIT 1")->fetchColumn() ?: null;
+
+        foreach ($modulesToMigrate as $mod) {
+            $mid = (int)$mod['id'];
+            $stmtForm = $pdo->prepare("
+                INSERT INTO forms (module_id, title, description, status, created_by, published_at, created_at, updated_at)
+                VALUES (:mid, :title, :desc, 'published', :admin_id, :pub_at, :cat, :uat)
+            ");
+            $stmtForm->execute([
+                ':mid' => $mid,
+                ':title' => $mod['name'] . ' Form',
+                ':desc' => $mod['description'] ?? '',
+                ':admin_id' => $adminId,
+                ':pub_at' => $now,
+                ':cat' => $now,
+                ':uat' => $now
+            ]);
+            $formId = (int)$pdo->lastInsertId();
+
+            // Migrate fields
+            $stmtOldFields = $pdo->prepare("SELECT * FROM module_fields WHERE module_id = :mid ORDER BY order_index ASC, id ASC");
+            $stmtOldFields->execute([':mid' => $mid]);
+            $oldFields = $stmtOldFields->fetchAll();
+
+            $fieldMap = []; // field_name => new form_fields.id
+            $usedNames = [];
+
+            $stmtInsField = $pdo->prepare("
+                INSERT INTO form_fields (form_id, field_type, field_label, field_name, placeholder, help_text, options, default_value, is_required, field_order, is_active, created_at, updated_at)
+                VALUES (:fid, :ftype, :flabel, :fname, :place, :help, :opts, :def, :req, :ord, 1, :cat, :uat)
+            ");
+
+            $order = 1;
+            foreach ($oldFields as $of) {
+                $ftype = ($of['field_type'] === 'subheading') ? 'instructions' : $of['field_type'];
+                $fname = trim($of['field_name'] ?? '');
+                if ($fname === '' || isset($usedNames[$fname])) {
+                    $fname = 'field_' . $order . '_' . substr(md5((string)$of['id']), 0, 4);
+                }
+                $usedNames[$fname] = true;
+
+                // Normalize comma-separated options to newline-separated for consistency
+                $rawOpts = trim($of['options'] ?? '');
+                if ($rawOpts !== '' && strpos($rawOpts, "\n") === false && strpos($rawOpts, ',') !== false) {
+                    $parts = array_filter(array_map('trim', explode(',', $rawOpts)), fn($v) => $v !== '');
+                    $rawOpts = implode("\n", $parts);
+                }
+
+                $stmtInsField->execute([
+                    ':fid' => $formId,
+                    ':ftype' => $ftype,
+                    ':flabel' => $of['field_label'],
+                    ':fname' => $fname,
+                    ':place' => $of['placeholder'] ?? null,
+                    ':help' => null,
+                    ':opts' => $rawOpts !== '' ? $rawOpts : null,
+                    ':def' => null,
+                    ':req' => (int)($of['is_required'] ?? 0),
+                    ':ord' => $order++,
+                    ':cat' => $now,
+                    ':uat' => $now
+                ]);
+                $fieldMap[$of['field_name']] = (int)$pdo->lastInsertId();
+            }
+
+            // Migrate legacy submissions for this module if any
+            if ($driver === 'mysql') {
+                $hasOldSubs = $pdo->query("SHOW TABLES LIKE 'module_submissions'")->rowCount() > 0;
+            } else {
+                $hasOldSubs = (bool)$pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='module_submissions'")->fetchColumn();
+            }
+
+            if ($hasOldSubs) {
+                $stmtOldSubs = $pdo->prepare("SELECT * FROM module_submissions WHERE module_id = :mid");
+                $stmtOldSubs->execute([':mid' => $mid]);
+                $oldSubs = $stmtOldSubs->fetchAll();
+
+                foreach ($oldSubs as $os) {
+                    // Skip if user already has a submission in form_submissions
+                    $chkSub = $pdo->prepare("SELECT id FROM form_submissions WHERE module_id = :mid AND user_id = :uid");
+                    $chkSub->execute([':mid' => $mid, ':uid' => $os['user_id']]);
+                    if ($chkSub->fetchColumn()) {
+                        continue;
+                    }
+
+                    $subAt = $os['updated_at'] ?? $now;
+                    $stmtInsSub = $pdo->prepare("
+                        INSERT INTO form_submissions (form_id, module_id, user_id, status, is_editable, submitted_at, created_at, updated_at)
+                        VALUES (:fid, :mid, :uid, 'submitted', 0, :sat, :cat, :uat)
+                    ");
+                    $stmtInsSub->execute([
+                        ':fid' => $formId,
+                        ':mid' => $mid,
+                        ':uid' => $os['user_id'],
+                        ':sat' => $subAt,
+                        ':cat' => $os['created_at'] ?? $now,
+                        ':uat' => $subAt
+                    ]);
+                    $newSubId = (int)$pdo->lastInsertId();
+
+                    $decoded = json_decode($os['data_json'] ?? '{}', true);
+                    if (is_array($decoded)) {
+                        $stmtInsVal = $pdo->prepare("
+                            INSERT INTO form_submission_values (submission_id, field_id, field_value, created_at, updated_at)
+                            VALUES (:sid, :fid, :val, :cat, :uat)
+                        ");
+                        foreach ($decoded as $k => $v) {
+                            if (isset($fieldMap[$k])) {
+                                $valStr = is_array($v) ? json_encode($v, JSON_UNESCAPED_UNICODE) : (string)$v;
+                                $stmtInsVal->execute([
+                                    ':sid' => $newSubId,
+                                    ':fid' => $fieldMap[$k],
+                                    ':val' => $valStr,
+                                    ':cat' => $now,
+                                    ':uat' => $now
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log("Legacy migration notice: " . $e->getMessage());
+    }
+}

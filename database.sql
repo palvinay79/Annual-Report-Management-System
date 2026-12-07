@@ -1,0 +1,231 @@
+-- =====================================================================
+-- Annual Report Management System (ARMS)
+-- Dynamic Form Builder & Submissions Architecture
+-- MySQL 8.0+ / MariaDB 10.5+
+-- =====================================================================
+
+SET FOREIGN_KEY_CHECKS = 0;
+
+DROP TABLE IF EXISTS form_submission_files;
+DROP TABLE IF EXISTS form_submission_values;
+DROP TABLE IF EXISTS form_submissions;
+DROP TABLE IF EXISTS form_fields;
+DROP TABLE IF EXISTS forms;
+DROP TABLE IF EXISTS module_submissions;
+DROP TABLE IF EXISTS module_fields;
+DROP TABLE IF EXISTS department_module_assignments;
+DROP TABLE IF EXISTS user_module_assignments;
+DROP TABLE IF EXISTS modules;
+DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS departments;
+
+-- 1. Departments Table
+CREATE TABLE departments (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(150) NOT NULL UNIQUE,
+    code VARCHAR(50) NOT NULL UNIQUE,
+    description TEXT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 3. Users Table (JDR is Administrator; Users belong to a Department)
+CREATE TABLE users (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    role ENUM('JDR', 'USER') NOT NULL DEFAULT 'USER',
+    full_name VARCHAR(150) NOT NULL,
+    email VARCHAR(150) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    designation VARCHAR(150) NULL,
+    department_id INT UNSIGNED NULL,
+    department VARCHAR(150) NULL,
+    phone VARCHAR(30) NULL,
+    is_active TINYINT(1) DEFAULT 1,
+    approval_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'approved',
+    approved_by INT UNSIGNED NULL,
+    approved_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NULL,
+    CONSTRAINT fk_users_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4. Modules Table
+CREATE TABLE modules (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    code VARCHAR(50) NOT NULL UNIQUE,
+    name VARCHAR(150) NOT NULL,
+    description TEXT NULL,
+    icon VARCHAR(50) DEFAULT 'bi-box-seam',
+    is_active TINYINT(1) DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 5. Department Module Assignments (Modules are assigned to Departments)
+CREATE TABLE department_module_assignments (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    department_id INT UNSIGNED NOT NULL,
+    module_id INT UNSIGNED NOT NULL,
+    assigned_by INT UNSIGNED NULL,
+    assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_dept_module (department_id, module_id),
+    CONSTRAINT fk_dma_department FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE,
+    CONSTRAINT fk_dma_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+    CONSTRAINT fk_dma_assigned_by FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4. Forms (Dynamic Form Definition per Module)
+CREATE TABLE forms (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    module_id INT UNSIGNED NOT NULL UNIQUE,
+    title VARCHAR(255) NOT NULL,
+    description TEXT NULL,
+    status ENUM('draft', 'published') NOT NULL DEFAULT 'draft',
+    created_by INT UNSIGNED NULL,
+    published_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_forms_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+    CONSTRAINT fk_forms_created_by FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 5. Form Fields (Configured by Admin)
+CREATE TABLE form_fields (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    form_id INT UNSIGNED NOT NULL,
+    field_type ENUM(
+        'text',
+        'textarea',
+        'number',
+        'email',
+        'date',
+        'select',
+        'radio',
+        'checkbox',
+        'file',
+        'yes_no',
+        'richtext',
+        'heading',
+        'instructions'
+    ) NOT NULL,
+    field_label VARCHAR(255) NOT NULL,
+    field_name VARCHAR(100) NOT NULL,
+    placeholder TEXT NULL,
+    help_text TEXT NULL,
+    options LONGTEXT NULL,
+    default_value TEXT NULL,
+    is_required TINYINT(1) NOT NULL DEFAULT 0,
+    field_order INT UNSIGNED NOT NULL DEFAULT 1,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_form_field_name (form_id, field_name),
+    CONSTRAINT fk_ff_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 6. Form Submissions (User responses per module/form)
+CREATE TABLE form_submissions (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    form_id INT UNSIGNED NOT NULL,
+    module_id INT UNSIGNED NOT NULL,
+    user_id INT UNSIGNED NOT NULL,
+    status ENUM('draft', 'submitted', 'reopened') NOT NULL DEFAULT 'draft',
+    is_editable TINYINT(1) NOT NULL DEFAULT 1,
+    submitted_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_sub_module_user (module_id, user_id),
+    CONSTRAINT fk_fs_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE,
+    CONSTRAINT fk_fs_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+    CONSTRAINT fk_fs_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 7. Form Submission Values
+CREATE TABLE form_submission_values (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    submission_id INT UNSIGNED NOT NULL,
+    field_id INT UNSIGNED NOT NULL,
+    field_value LONGTEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_fsv_sub_field (submission_id, field_id),
+    CONSTRAINT fk_fsv_submission FOREIGN KEY (submission_id) REFERENCES form_submissions(id) ON DELETE CASCADE,
+    CONSTRAINT fk_fsv_field FOREIGN KEY (field_id) REFERENCES form_fields(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. Form Submission Files
+CREATE TABLE form_submission_files (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    submission_id INT UNSIGNED NOT NULL,
+    field_id INT UNSIGNED NOT NULL,
+    original_name VARCHAR(255) NOT NULL,
+    stored_name VARCHAR(255) NOT NULL,
+    file_path VARCHAR(500) NOT NULL,
+    mime_type VARCHAR(150) NOT NULL,
+    file_size BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_fsf_submission FOREIGN KEY (submission_id) REFERENCES form_submissions(id) ON DELETE CASCADE,
+    CONSTRAINT fk_fsf_field FOREIGN KEY (field_id) REFERENCES form_fields(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+SET FOREIGN_KEY_CHECKS = 1;
+
+-- =====================================================================
+-- SEED DATA (Default password: admin123)
+-- =====================================================================
+
+INSERT INTO departments (id, name, code, description) VALUES
+(1, 'Computer Science & Engineering', 'DEPT_CSE', 'Computing systems, AI, and software engineering.'),
+(2, 'Mechanical Engineering', 'DEPT_MECH', 'Thermal sciences, robotics, and manufacturing.'),
+(3, 'Applied Research & Sciences', 'DEPT_ARS', 'Interdisciplinary scientific research and patents.'),
+(4, 'Directorate of Research', 'DEPT_DOR', 'Central annual report coordination and governance.');
+
+INSERT INTO users (id, role, full_name, email, password_hash, designation, department_id, department) VALUES
+(1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Joint Director of Research (Admin)', 4, 'Directorate of Research'),
+(2, 'USER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Associate Professor (Computer Science)', 1, 'Computer Science & Engineering'),
+(3, 'USER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Professor (Mechanical Engineering)', 2, 'Mechanical Engineering'),
+(4, 'USER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Senior Research Scientist', 3, 'Applied Research & Sciences');
+
+INSERT INTO modules (id, code, name, description, icon) VALUES
+(1, 'MOD_REPORTS', 'Institutional Introduction & Overview', 'Executive summary, leadership statement, and vision narrative.', 'bi-journal-richtext'),
+(2, 'MOD_RESEARCH', 'Research Achievements & Papers', 'Catalog of peer-reviewed articles, citations, and patent filings.', 'bi-mortarboard-fill'),
+(3, 'MOD_DEPTS', 'Departmental Progress Dossier', 'Department progress summaries, laboratory updates, and milestones.', 'bi-diagram-3-fill'),
+(4, 'MOD_GRANTS', 'Sponsored Research Grants', 'Sponsored research projects, funding agencies, and budget sanctions.', 'bi-cash-coin'),
+(5, 'MOD_INFRA', 'Infrastructure & Capital Projects', 'Laboratories, computing clusters, equipment additions, and expansions.', 'bi-buildings-fill');
+
+INSERT INTO department_module_assignments (department_id, module_id, assigned_by) VALUES
+(1, 1, 1),
+(1, 2, 1),
+(1, 4, 1),
+(2, 1, 1),
+(2, 3, 1),
+(3, 2, 1);
+
+INSERT INTO forms (id, module_id, title, description, status, created_by, published_at) VALUES
+(1, 1, 'Institutional Introduction & Executive Summary Form', 'Provide your department/unit executive overview, milestones, and reporting period metadata.', 'published', 1, NOW()),
+(2, 2, 'Research Achievements & Intellectual Property Form', 'Submit indexed publications, conference proceedings, and patent details.', 'published', 1, NOW());
+
+INSERT INTO form_fields (id, form_id, field_type, field_label, field_name, placeholder, help_text, options, default_value, is_required, field_order, is_active) VALUES
+(1, 1, 'heading', '1.0 Institutional Executive Overview', 'head_intro_1', NULL, NULL, NULL, NULL, 0, 1, 1),
+(2, 1, 'instructions', 'Please provide a comprehensive narrative describing the academic achievements, milestones, and strategic trajectory for the reporting period.', 'inst_intro_1', NULL, NULL, NULL, NULL, 0, 2, 1),
+(3, 1, 'richtext', 'Executive Narrative & Leadership Vision', 'exec_narrative', 'Draft your comprehensive leadership narrative here...', 'Supports formatted paragraphs, bullet lists, and tables.', NULL, NULL, 1, 3, 1),
+(4, 1, 'heading', '2.0 Academic Period Metadata', 'head_intro_2', NULL, NULL, NULL, NULL, 0, 4, 1),
+(5, 1, 'text', 'Reporting Academic Year', 'academic_year', 'e.g. 2024-2025', 'Enter the official academic cycle.', NULL, '2024-2025', 1, 5, 1),
+(6, 1, 'date', 'Submission / Clearance Date', 'submission_date', NULL, NULL, NULL, NULL, 0, 6, 1),
+
+(7, 2, 'heading', '1.0 Publication / Patent Submission', 'head_res_1', NULL, NULL, NULL, NULL, 0, 1, 1),
+(8, 2, 'instructions', 'Submit details of indexed publications, granted patents, or high-impact conference proceedings.', 'inst_res_1', NULL, NULL, NULL, NULL, 0, 2, 1),
+(9, 2, 'text', 'Title of Publication or Patent', 'pub_title', 'e.g. Scalable Transformer Architectures', NULL, NULL, NULL, 1, 3, 1),
+(10, 2, 'text', 'Principal Author / Investigator', 'lead_author', 'e.g. Dr. Ananya Sharma', NULL, NULL, NULL, 1, 4, 1),
+(11, 2, 'select', 'Achievement Category', 'category', NULL, NULL, 'Journal Publication (Q1/SCI)\nConference Proceeding (IEEE/ACM)\nPatent Granted\nPatent Filed\nResearch Book / Chapter', NULL, 1, 5, 1),
+(12, 2, 'yes_no', 'Is Indexed in Scopus / Web of Science?', 'is_indexed', NULL, NULL, NULL, 'Yes', 1, 6, 1),
+(13, 2, 'number', 'Impact Factor or Patent Number', 'impact_or_num', 'e.g. 6.85', NULL, NULL, NULL, 0, 7, 1),
+(14, 2, 'richtext', 'Abstract & Research Significance', 'abstract_text', 'Provide a detailed summary of the research methodology and findings...', NULL, NULL, NULL, 1, 8, 1);
+
+INSERT INTO form_submissions (id, form_id, module_id, user_id, status, is_editable, submitted_at, created_at, updated_at) VALUES
+(1, 1, 1, 2, 'submitted', 0, NOW(), NOW(), NOW());
+
+INSERT INTO form_submission_values (submission_id, field_id, field_value) VALUES
+(1, 3, '<p>The academic year 2024–2025 witnessed remarkable growth across interdisciplinary computing and clean technologies. Departmental research funding reached all-time milestones with 12 international collaborations.</p>'),
+(1, 5, '2024-2025'),
+(1, 6, '2025-05-15');

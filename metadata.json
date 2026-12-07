@@ -1,0 +1,6 @@
+{
+  "name": "Annual Report Management System",
+  "description": "Simplified Annual Report Management System with JDR as Administrator to add users, create modules, and assign modules to users using PHP 8.2 and MySQL PDO.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

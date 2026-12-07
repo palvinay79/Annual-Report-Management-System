@@ -1,0 +1,250 @@
+<?php
+/**
+ * User Self-Registration Page
+ * Users register under an institutional Department; accounts remain in 'pending' status until approved by JDR Admin.
+ */
+require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/functions.php';
+
+if (is_logged_in()) {
+    redirect('dashboard.php');
+}
+
+$db = getDb();
+$dbIssue = $db ? null : get_db_error();
+$errors = [];
+$success = false;
+
+$activeDepts = $db ? get_all_departments(true) : [];
+$hasDepartments = !empty($activeDepts);
+
+$formData = [
+    'full_name'     => '',
+    'email'         => '',
+    'designation'   => '',
+    'department_id' => 0,
+    'department'    => '',
+    'phone'         => '',
+];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
+        $errors[] = 'Security validation failed. Please refresh the page and try again.';
+    } elseif (!$db) {
+        $errors[] = 'Database is currently unreachable. ' . ($dbIssue ?: 'Please verify config/db_config.php.');
+    } else {
+        $formData['full_name']     = trim($_POST['full_name'] ?? '');
+        $formData['email']         = trim($_POST['email'] ?? '');
+        $formData['designation']   = trim($_POST['designation'] ?? '');
+        $formData['department_id'] = !empty($_POST['department_id']) ? (int)$_POST['department_id'] : 0;
+        $formData['phone']         = trim($_POST['phone'] ?? '');
+        $password                  = $_POST['password'] ?? '';
+        $confirmPassword           = $_POST['confirm_password'] ?? '';
+
+        if ($formData['full_name'] === '') {
+            $errors[] = 'Full Name is required.';
+        }
+        if ($formData['email'] === '' || !filter_var($formData['email'], FILTER_VALIDATE_EMAIL)) {
+            $errors[] = 'A valid Email Address is required.';
+        }
+
+        $selectedDept = null;
+        if ($hasDepartments) {
+            if ($formData['department_id'] <= 0) {
+                $errors[] = 'Please select your Department.';
+            } else {
+                $selectedDept = get_department_by_id($formData['department_id']);
+                if (!$selectedDept || (int)$selectedDept['is_active'] !== 1) {
+                    $errors[] = 'Please select a valid active Department.';
+                } else {
+                    $formData['department'] = $selectedDept['name'];
+                }
+            }
+        }
+
+        if (strlen($password) < 6) {
+            $errors[] = 'Password must be at least 6 characters long.';
+        }
+        if ($password !== $confirmPassword) {
+            $errors[] = 'Password and Confirm Password do not match.';
+        }
+
+        if (empty($errors)) {
+            try {
+                $chk = $db->prepare("SELECT id, approval_status FROM users WHERE LOWER(email) = LOWER(:email) LIMIT 1");
+                $chk->execute([':email' => $formData['email']]);
+                $existing = $chk->fetch();
+
+                if ($existing) {
+                    if (($existing['approval_status'] ?? 'approved') === 'pending') {
+                        $errors[] = 'An account with this email is already registered and awaiting administrator approval.';
+                    } else {
+                        $errors[] = 'An account with this email address already exists. Please sign in instead.';
+                    }
+                } else {
+                    $now = date('Y-m-d H:i:s');
+                    $stmt = $db->prepare("
+                        INSERT INTO users (role, full_name, email, password_hash, designation, department_id, department, phone, is_active, approval_status, created_at, updated_at)
+                        VALUES ('USER', :name, :email, :pass, :desig, :dept_id, :dept, :phone, 0, 'pending', :cat, :uat)
+                    ");
+                    $stmt->execute([
+                        ':name'    => $formData['full_name'],
+                        ':email'   => strtolower($formData['email']),
+                        ':pass'    => password_hash($password, PASSWORD_DEFAULT),
+                        ':desig'   => $formData['designation'] !== '' ? $formData['designation'] : null,
+                        ':dept_id' => $selectedDept ? (int)$selectedDept['id'] : null,
+                        ':dept'    => $selectedDept ? $selectedDept['name'] : null,
+                        ':phone'   => $formData['phone'] !== '' ? $formData['phone'] : null,
+                        ':cat'     => $now,
+                        ':uat'     => $now,
+                    ]);
+                    $success = true;
+                }
+            } catch (Throwable $e) {
+                $errors[] = 'Registration Error: ' . $e->getMessage();
+            }
+        }
+    }
+}
+
+$csrfToken = get_csrf_token();
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register Account - <?= APP_NAME ?></title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="<?= base_url('assets/css/style.css') ?>?v=<?= @filemtime(BASE_PATH . '/assets/css/style.css') ?: APP_VERSION ?>">
+</head>
+<body class="arms-auth-bg d-flex align-items-center py-5" style="min-height: 100vh;">
+
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-md-10 col-lg-7 col-xl-6">
+            <div class="card border-0 shadow-lg rounded-4 overflow-hidden">
+                <div class="p-4 p-md-5 text-white text-center" style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #1e3a8a 100%);">
+                    <div class="arms-brand-logo mx-auto mb-3" style="width: 48px; height: 48px; border-radius: 14px;">
+                        <i class="bi bi-person-plus-fill fs-4"></i>
+                    </div>
+                    <h4 class="fw-bold mb-1">Create Staff Account</h4>
+                    <p class="text-white-50 small mb-0"><?= APP_NAME ?> &bull; Registration requires JDR Administrator Approval</p>
+                </div>
+
+                <div class="card-body p-4 p-md-5 bg-white">
+                    <?php if ($success): ?>
+                        <div class="text-center py-3">
+                            <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success-subtle text-success mb-3" style="width: 64px; height: 64px;">
+                                <i class="bi bi-check-circle-fill fs-2"></i>
+                            </div>
+                            <h4 class="fw-bold text-dark mb-2">Registration Submitted!</h4>
+                            <p class="text-secondary mb-3">
+                                Thank you, <strong><?= htmlspecialchars($formData['full_name']) ?></strong>. Your account under
+                                <strong><?= htmlspecialchars($formData['department'] ?: 'your selected department') ?></strong> is currently
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25">Pending Admin Approval</span>.
+                            </p>
+                            <div class="alert alert-info text-start small mb-4">
+                                <i class="bi bi-info-circle-fill me-2"></i>
+                                Once approved by the JDR Administrator, you can sign in using <strong><?= htmlspecialchars($formData['email']) ?></strong> and access all reporting modules assigned to your department.
+                            </div>
+                            <a href="<?= base_url('login.php') ?>" class="btn btn-primary px-4 py-2 fw-semibold">
+                                <i class="bi bi-arrow-left me-1"></i> Return to Sign In
+                            </a>
+                        </div>
+                    <?php else: ?>
+                        <?php if (!empty($errors)): ?>
+                            <div class="alert alert-danger d-flex align-items-start mb-4" role="alert">
+                                <i class="bi bi-exclamation-triangle-fill flex-shrink-0 me-2 mt-1"></i>
+                                <div>
+                                    <div class="fw-semibold">Please correct the following:</div>
+                                    <ul class="mb-0 ps-3 small mt-1">
+                                        <?php foreach ($errors as $err): ?>
+                                            <li><?= htmlspecialchars($err) ?></li>
+                                        <?php endforeach; ?>
+                                    </ul>
+                                </div>
+                            </div>
+                        <?php endif; ?>
+
+                        <form action="<?= base_url('register.php') ?>" method="POST" novalidate>
+                            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label for="reg-name" class="form-label fw-semibold small text-secondary text-uppercase">Full Name <span class="text-danger">*</span></label>
+                                    <input type="text" class="form-control" id="reg-name" name="full_name" value="<?= htmlspecialchars($formData['full_name']) ?>" placeholder="e.g. Dr. Meera Nair" required>
+                                </div>
+
+                                <div class="col-md-6">
+                                    <label for="reg-email" class="form-label fw-semibold small text-secondary text-uppercase">Email Address <span class="text-danger">*</span></label>
+                                    <input type="email" class="form-control" id="reg-email" name="email" value="<?= htmlspecialchars($formData['email']) ?>" placeholder="e.g. meera@iast.ac.in" required>
+                                </div>
+
+                                <div class="col-md-6">
+                                    <label for="reg-department" class="form-label fw-semibold small text-secondary text-uppercase">Department <span class="text-danger">*</span></label>
+                                    <select class="form-select" id="reg-department" name="department_id" required>
+                                        <option value="">-- Select Your Department --</option>
+                                        <?php foreach ($activeDepts as $dept): ?>
+                                            <option value="<?= (int)$dept['id'] ?>" <?= ((int)$formData['department_id'] === (int)$dept['id']) ? 'selected' : '' ?>>
+                                                <?= htmlspecialchars($dept['name']) ?> (<?= htmlspecialchars($dept['code']) ?>)
+                                            </option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <div class="form-text fs-9">You will access modules assigned to this department.</div>
+                                </div>
+
+                                <div class="col-md-6">
+                                    <label for="reg-designation" class="form-label fw-semibold small text-secondary text-uppercase">Designation / Title</label>
+                                    <input type="text" class="form-control" id="reg-designation" name="designation" value="<?= htmlspecialchars($formData['designation']) ?>" placeholder="e.g. Assistant Professor">
+                                </div>
+
+                                <div class="col-12">
+                                    <label for="reg-phone" class="form-label fw-semibold small text-secondary text-uppercase">Phone Number</label>
+                                    <input type="text" class="form-control" id="reg-phone" name="phone" value="<?= htmlspecialchars($formData['phone']) ?>" placeholder="e.g. +91 98765 43210">
+                                </div>
+
+                                <div class="col-md-6">
+                                    <label for="reg-password" class="form-label fw-semibold small text-secondary text-uppercase">Password <span class="text-danger">*</span></label>
+                                    <input type="password" class="form-control" id="reg-password" name="password" placeholder="Minimum 6 characters" minlength="6" required>
+                                </div>
+
+                                <div class="col-md-6">
+                                    <label for="reg-confirm" class="form-label fw-semibold small text-secondary text-uppercase">Confirm Password <span class="text-danger">*</span></label>
+                                    <input type="password" class="form-control" id="reg-confirm" name="confirm_password" placeholder="Re-enter password" minlength="6" required>
+                                </div>
+                            </div>
+
+                            <div class="alert alert-light border small text-muted mt-3 mb-4">
+                                <i class="bi bi-shield-check text-primary me-1"></i>
+                                New registrations default to <strong>Standard User</strong> access and require approval by the JDR Administrator before sign-in is enabled.
+                            </div>
+
+                            <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold shadow-sm mb-3">
+                                <i class="bi bi-person-check-fill me-1"></i> Submit Registration Request
+                            </button>
+                        </form>
+
+                        <div class="text-center">
+                            <span class="text-muted small">Already have an approved account?</span>
+                            <a href="<?= base_url('login.php') ?>" class="small fw-semibold text-primary text-decoration-none ms-1">
+                                Sign In &rarr;
+                            </a>
+                        </div>
+                    <?php endif; ?>
+                </div>
+
+                <div class="card-footer bg-light py-3 text-center border-top">
+                    <span class="text-muted fs-9">
+                        &copy; <?= date('Y') ?> <?= APP_NAME ?> &bull; Dynamic Reporting Portal
+                    </span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
