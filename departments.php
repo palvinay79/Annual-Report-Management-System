@@ -93,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'delete_department') {
             $id = (int)($_POST['department_id'] ?? 0);
             if ($id > 0) {
-                $db->prepare("UPDATE users SET department_id = NULL WHERE department_id = :id")->execute([':id' => $id]);
+                $db->prepare("UPDATE users SET department_id = NULL, department = NULL WHERE department_id = :id")->execute([':id' => $id]);
                 $db->prepare("DELETE FROM departments WHERE id = :id")->execute([':id' => $id]);
                 redirect('departments.php?msg=' . urlencode('Department removed successfully.'));
             }

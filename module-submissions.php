@@ -35,6 +35,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
     if ($subId > 0) {
         if ($action === 'reopen_submission') {
+            $stmtChkYr = $db->prepare("
+                SELECT ay.is_current, ay.year_label
+                FROM form_submissions s
+                LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
+                WHERE s.id = :id LIMIT 1
+            ");
+            $stmtChkYr->execute([':id' => $subId]);
+            $yrRow = $stmtChkYr->fetch();
+            if ($yrRow && $yrRow['is_current'] !== null && (int)$yrRow['is_current'] !== 1) {
+                $qs = $moduleId ? "module_id={$moduleId}&" : '';
+                redirect("module-submissions.php?{$qs}error=" . urlencode('Previous annual year reports (' . $yrRow['year_label'] . ') are permanently read-only and cannot be reopened.'));
+            }
             $db->prepare("UPDATE form_submissions SET status = 'reopened', is_editable = 1, updated_at = :uat WHERE id = :id")
                ->execute([':uat' => $now, ':id' => $subId]);
             $msg = 'Submission #' . format_submission_code($subId) . ' reopened for user editing.';
@@ -49,18 +61,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 }
 
 // Filters & Sorting Parameters
-$search   = trim($_GET['q'] ?? '');
-$status   = trim($_GET['status'] ?? '');
-$dateFrom = trim($_GET['date_from'] ?? '');
-$dateTo   = trim($_GET['date_to'] ?? '');
-$sortBy   = trim($_GET['sort'] ?? 'updated_at');
-$sortDir  = strtoupper(trim($_GET['dir'] ?? 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
+$search     = trim($_GET['q'] ?? '');
+$status     = trim($_GET['status'] ?? '');
+$yearFilter = !empty($_GET['year_id']) ? (int)$_GET['year_id'] : 0;
+$dateFrom   = trim($_GET['date_from'] ?? '');
+$dateTo     = trim($_GET['date_to'] ?? '');
+$sortBy     = trim($_GET['sort'] ?? 'updated_at');
+$sortDir    = strtoupper(trim($_GET['dir'] ?? 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
 
 // Strict whitelist for ORDER BY
 $allowedSortCols = [
     'id'           => 's.id',
     'user_name'    => 'u.full_name',
     'module_name'  => 'm.name',
+    'annual_year'  => 'ay.year_label',
     'submitted_at' => 's.submitted_at',
     'updated_at'   => 's.updated_at',
     'status'       => 's.status',
@@ -74,6 +88,11 @@ $params = [];
 if ($moduleId > 0) {
     $where[] = 's.module_id = :mid';
     $params[':mid'] = $moduleId;
+}
+
+if ($yearFilter > 0) {
+    $where[] = 's.annual_year_id = :yid';
+    $params[':yid'] = $yearFilter;
 }
 
 if ($search !== '') {
@@ -105,10 +124,12 @@ if ($dateTo !== '') {
 $sql = "
     SELECT s.*,
            u.full_name AS user_name, u.email AS user_email, u.designation AS user_desig,
-           m.name AS module_name, m.code AS module_code
+           m.name AS module_name, m.code AS module_code,
+           ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current
     FROM form_submissions s
     JOIN users u ON s.user_id = u.id
     JOIN modules m ON s.module_id = m.id
+    LEFT JOIN annual_years ay ON s.annual_year_id = ay.id
     WHERE " . implode(' AND ', $where) . "
     ORDER BY {$orderColSql} {$sortDir}, s.id DESC
 ";
@@ -117,8 +138,9 @@ $stmtSubs = $db->prepare($sql);
 $stmtSubs->execute($params);
 $submissions = $stmtSubs->fetchAll();
 
-// Fetch all modules for quick switcher dropdown
+// Fetch all modules and annual years for quick filter dropdowns
 $allModules = $db->query("SELECT id, name, code FROM modules ORDER BY name ASC")->fetchAll();
+$allYears   = get_all_annual_years(false);
 
 // Helper for sortable column links
 function sort_link(string $colKey, string $label, string $currentSort, string $currentDir): string {
@@ -168,7 +190,7 @@ include __DIR__ . '/includes/header.php';
                     <i class="bi bi-eye me-1"></i> Preview Form
                 </a>
                 <?php if (!empty($submissions)): ?>
-                    <a href="<?= base_url('export-docx.php?module_id=' . $moduleId . '&export_all=1&status=' . urlencode($status) . '&q=' . urlencode($search)) ?>"
+                    <a href="<?= base_url('export-docx.php?module_id=' . $moduleId . '&export_all=1&status=' . urlencode($status) . '&q=' . urlencode($search) . ($yearFilter > 0 ? '&year_id=' . $yearFilter : '')) ?>"
                        class="btn btn-success btn-sm shadow-sm">
                         <i class="bi bi-file-earmark-word-fill me-1"></i> Export All Module Submissions (DOCX)
                     </a>
@@ -195,7 +217,7 @@ include __DIR__ . '/includes/header.php';
     <div class="card border-0 shadow-sm rounded-3 mb-4">
         <div class="card-body p-3">
             <form method="GET" action="<?= base_url('module-submissions.php') ?>" class="row g-2 align-items-end">
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <label class="form-label fs-8 fw-semibold text-muted mb-1">Module</label>
                     <select class="form-select form-select-sm" name="module_id">
                         <option value="0">All Modules</option>
@@ -207,7 +229,19 @@ include __DIR__ . '/includes/header.php';
                     </select>
                 </div>
 
-                <div class="col-md-3">
+                <div class="col-md-2">
+                    <label class="form-label fs-8 fw-semibold text-muted mb-1">Annual Year</label>
+                    <select class="form-select form-select-sm" name="year_id">
+                        <option value="0">All Years</option>
+                        <?php foreach ($allYears as $yr): ?>
+                            <option value="<?= (int)$yr['id'] ?>" <?= $yearFilter === (int)$yr['id'] ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($yr['year_label']) ?><?= ((int)$yr['is_current'] === 1) ? ' (Current)' : '' ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
                     <label class="form-label fs-8 fw-semibold text-muted mb-1">Search User / Email / ID</label>
                     <input type="text" class="form-control form-control-sm" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Name, email, or ID...">
                 </div>
@@ -274,6 +308,7 @@ include __DIR__ . '/includes/header.php';
                         <th><?= sort_link('user_name', 'User Name', $sortBy, $sortDir) ?></th>
                         <th>User Email</th>
                         <th><?= sort_link('module_name', 'Module Name', $sortBy, $sortDir) ?></th>
+                        <th><?= sort_link('annual_year', 'Annual Year', $sortBy, $sortDir) ?></th>
                         <th><?= sort_link('submitted_at', 'Submission Date', $sortBy, $sortDir) ?></th>
                         <th><?= sort_link('updated_at', 'Last Updated', $sortBy, $sortDir) ?></th>
                         <th><?= sort_link('status', 'Status', $sortBy, $sortDir) ?></th>
@@ -283,7 +318,7 @@ include __DIR__ . '/includes/header.php';
                 <tbody>
                     <?php if (empty($submissions)): ?>
                         <tr>
-                            <td colspan="9" class="text-center py-5 text-muted">
+                            <td colspan="10" class="text-center py-5 text-muted">
                                 <i class="bi bi-inbox fs-1 text-secondary opacity-50 d-block mb-2"></i>
                                 No submissions matched your criteria.
                             </td>
@@ -313,6 +348,20 @@ include __DIR__ . '/includes/header.php';
                                 <td>
                                     <div class="fw-semibold text-dark small"><?= htmlspecialchars($s['module_name']) ?></div>
                                     <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($s['module_code']) ?></span>
+                                </td>
+                                <td>
+                                    <?php if (!empty($s['annual_year_label'])): ?>
+                                        <span class="badge <?= ((int)($s['annual_year_is_current'] ?? 0) === 1) ? 'bg-primary-subtle text-primary border border-primary border-opacity-25' : 'bg-secondary-subtle text-secondary border' ?>">
+                                            <i class="bi bi-calendar-event me-1"></i><?= htmlspecialchars($s['annual_year_label']) ?>
+                                        </span>
+                                        <?php if ((int)($s['annual_year_is_current'] ?? 0) === 1): ?>
+                                            <div class="text-success fs-9 fw-semibold mt-1">Current Year</div>
+                                        <?php else: ?>
+                                            <div class="text-muted fs-9 mt-1">Archived</div>
+                                        <?php endif; ?>
+                                    <?php else: ?>
+                                        <span class="text-muted small">&mdash;</span>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="text-muted fs-8">
                                     <?= !empty($s['submitted_at']) ? format_datetime($s['submitted_at']) : '<span class="fst-italic">Not finalized</span>' ?>

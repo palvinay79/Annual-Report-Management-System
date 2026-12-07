@@ -35,6 +35,26 @@ if (!$isAdmin) {
     }
 }
 
+// Annual Reporting Years
+$currentYear = get_current_annual_year();
+$allYears    = get_all_annual_years(true);
+
+$selectedYearId = !empty($_GET['year_id']) ? (int)$_GET['year_id'] : ($currentYear ? (int)$currentYear['id'] : 0);
+$selectedYear   = $selectedYearId > 0 ? get_annual_year_by_id($selectedYearId) : $currentYear;
+if (!$selectedYear) {
+    $selectedYear = $currentYear;
+}
+$selectedYearId        = $selectedYear ? (int)$selectedYear['id'] : 0;
+$isCurrentYearSelected = ($selectedYear && (int)$selectedYear['is_current'] === 1);
+
+// Map of this user's submissions across all annual years for this module (for switcher badges)
+$userYearSubMap = [];
+$stmtUserYears = $db->prepare("SELECT annual_year_id, status FROM form_submissions WHERE module_id = :mid AND user_id = :uid");
+$stmtUserYears->execute([':mid' => $moduleId, ':uid' => $user['id']]);
+foreach ($stmtUserYears->fetchAll() as $uyRow) {
+    $userYearSubMap[(int)$uyRow['annual_year_id']] = $uyRow['status'];
+}
+
 // Fetch Form for this module
 $stmtForm = $db->prepare("SELECT * FROM forms WHERE module_id = :mid LIMIT 1");
 $stmtForm->execute([':mid' => $moduleId]);
@@ -47,14 +67,14 @@ if (!$form && $isAdmin) {
 $fields = $form ? get_form_fields($db, (int)$form['id'], true) : [];
 $formIsPublished = ($form && $form['status'] === 'published');
 
-// Fetch existing user submission (if any)
+// Fetch existing user submission for the selected Annual Year (if any)
 $userSubmission = null;
 $savedValues    = [];
 $savedFiles     = [];
 
-if ($form) {
-    $stmtSub = $db->prepare("SELECT * FROM form_submissions WHERE module_id = :mid AND user_id = :uid LIMIT 1");
-    $stmtSub->execute([':mid' => $moduleId, ':uid' => $user['id']]);
+if ($form && $selectedYearId > 0) {
+    $stmtSub = $db->prepare("SELECT * FROM form_submissions WHERE module_id = :mid AND user_id = :uid AND annual_year_id = :yid LIMIT 1");
+    $stmtSub->execute([':mid' => $moduleId, ':uid' => $user['id'], ':yid' => $selectedYearId]);
     $userSubmission = $stmtSub->fetch();
 
     if ($userSubmission) {
@@ -78,26 +98,32 @@ if ($form) {
 $validationErrors = [];
 $postedValues     = [];
 
-// Handle Form Submission (Draft or Final Submit)
+// Handle Form Submission (Draft or Final Submit) — Current Annual Year ONLY
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'submit_dynamic_form') {
     if ($isPreview) {
         redirect("module-view.php?module_id={$moduleId}&preview=1&msg=" . urlencode('Preview mode: submissions are disabled while previewing.'));
     }
 
+    $postYearId = (int)($_POST['annual_year_id'] ?? 0);
+
     if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
         $validationErrors[] = 'Security session expired. Please refresh and submit again.';
+    } elseif (!$currentYear) {
+        $validationErrors[] = 'No active Annual Reporting Year is configured. Please contact the Administrator.';
+    } elseif ($postYearId !== (int)$currentYear['id']) {
+        $validationErrors[] = 'Only the current Annual Reporting Year (' . $currentYear['year_label'] . ') can be filled or edited. Previous annual reports are strictly read-only.';
     } elseif (!$form || !$formIsPublished) {
         $validationErrors[] = 'This form is not currently published for submissions.';
     } else {
         $submitMode = ($_POST['submit_mode'] ?? 'submit') === 'draft' ? 'draft' : 'submit';
         $postData   = $_POST['data'] ?? [];
-        $result     = process_user_form_submission($db, $module, $form, $fields, (int)$user['id'], $submitMode, $postData, $_FILES);
+        $result     = process_user_form_submission($db, $module, $form, $fields, (int)$user['id'], $submitMode, $postData, $_FILES, $postYearId);
 
         if ($result['ok']) {
             $successMsg = ($result['status'] === 'draft')
-                ? 'Your progress has been saved as a Draft. You can resume editing anytime before final submission.'
-                : 'Your form response has been submitted successfully!';
-            redirect("module-view.php?module_id={$moduleId}&msg=" . urlencode($successMsg));
+                ? 'Your progress for Annual Year ' . $currentYear['year_label'] . ' has been saved as a Draft.'
+                : 'Your response for Annual Year ' . $currentYear['year_label'] . ' has been submitted successfully!';
+            redirect("module-view.php?module_id={$moduleId}&year_id={$postYearId}&msg=" . urlencode($successMsg));
         } else {
             $validationErrors = $result['errors'];
             // Preserve user's entered values so they don't lose work on validation errors
@@ -115,10 +141,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
-// Determine whether form is currently editable for this user
+// Determine whether form is read-only for this user
+// Previous annual years are ALWAYS strictly read-only (never editable).
 $isLockedReadOnly = false;
-if (!$isPreview && $userSubmission && $userSubmission['status'] === 'submitted' && (int)$userSubmission['is_editable'] === 0) {
-    $isLockedReadOnly = true;
+if (!$isPreview) {
+    if (!$isCurrentYearSelected) {
+        $isLockedReadOnly = true;
+    } elseif ($userSubmission && $userSubmission['status'] === 'submitted' && (int)$userSubmission['is_editable'] === 0) {
+        $isLockedReadOnly = true;
+    }
 }
 
 $csrfToken = get_csrf_token();
@@ -160,6 +191,75 @@ include __DIR__ . '/includes/header.php';
         <?php endif; ?>
     </div>
 
+    <!-- Annual Reporting Year Selector Banner -->
+    <?php if ($selectedYear && !$isPreview): ?>
+        <div class="card border-0 shadow-sm mb-4 <?= $isCurrentYearSelected ? 'border-start border-4 border-primary' : 'border-start border-4 border-secondary bg-light' ?>">
+            <div class="card-body p-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="rounded-3 p-2 px-3 <?= $isCurrentYearSelected ? 'bg-primary bg-opacity-10 text-primary' : 'bg-secondary bg-opacity-10 text-secondary' ?>">
+                        <i class="bi <?= $isCurrentYearSelected ? 'bi-calendar2-check-fill' : 'bi-archive-fill' ?> fs-4"></i>
+                    </div>
+                    <div>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="fw-bold text-dark">
+                                Annual Reporting Year: <span class="text-primary"><?= htmlspecialchars($selectedYear['year_label']) ?></span>
+                            </span>
+                            <?php if ($isCurrentYearSelected): ?>
+                                <span class="badge bg-success-subtle text-success border border-success border-opacity-25">
+                                    <i class="bi bi-pencil-fill me-1"></i>Current Active Year (Editable)
+                                </span>
+                            <?php else: ?>
+                                <span class="badge bg-secondary text-white">
+                                    <i class="bi bi-lock-fill me-1"></i>Previous Report &mdash; Read-Only (Uneditable)
+                                </span>
+                            <?php endif; ?>
+                        </div>
+                        <div class="text-muted small mt-1">
+                            <?php if ($isCurrentYearSelected): ?>
+                                You are working on the active reporting cycle (<strong><?= htmlspecialchars($selectedYear['year_label']) ?></strong>). Switch year to view previous reports.
+                            <?php else: ?>
+                                Previous annual reports are archived for reference only and cannot be modified.
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <?php if (!$isCurrentYearSelected && $currentYear): ?>
+                        <a href="<?= base_url('module-view.php?module_id=' . $moduleId . '&year_id=' . (int)$currentYear['id']) ?>" class="btn btn-primary btn-sm fw-semibold">
+                            <i class="bi bi-arrow-return-left me-1"></i> Fill Current Year (<?= htmlspecialchars($currentYear['year_label']) ?>)
+                        </a>
+                    <?php endif; ?>
+
+                    <?php if (!empty($allYears)): ?>
+                        <form method="GET" action="<?= base_url('module-view.php') ?>" class="d-flex align-items-center gap-2 mb-0">
+                            <input type="hidden" name="module_id" value="<?= $moduleId ?>">
+                            <label for="annual-year-select" class="small fw-semibold text-muted mb-0 text-nowrap">Annual Year:</label>
+                            <select name="year_id" id="annual-year-select" class="form-select form-select-sm" style="min-width: 230px;" onchange="this.form.submit()">
+                                <?php foreach ($allYears as $yr): ?>
+                                    <?php
+                                        $yrId = (int)$yr['id'];
+                                        $yrIsCur = ((int)$yr['is_current'] === 1);
+                                        $yrStatus = $userYearSubMap[$yrId] ?? null;
+                                        $suffix = $yrIsCur ? 'Current Year' : 'Read-Only';
+                                        if ($yrStatus) {
+                                            $suffix .= ' • ' . ucfirst($yrStatus);
+                                        } elseif (!$yrIsCur) {
+                                            $suffix .= ' • No Report';
+                                        }
+                                    ?>
+                                    <option value="<?= $yrId ?>" <?= $yrId === $selectedYearId ? 'selected' : '' ?>>
+                                        <?= htmlspecialchars($yr['year_label']) ?> (<?= htmlspecialchars($suffix) ?>)
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </form>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
+
     <?php if (isset($_GET['msg'])): ?>
         <div class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
             <i class="bi bi-check-circle-fill me-2"></i><?= htmlspecialchars($_GET['msg']) ?>
@@ -192,6 +292,11 @@ include __DIR__ . '/includes/header.php';
                     <div>
                         <div class="fw-bold text-dark">
                             Submission ID: <span class="font-monospace text-primary"><?= $subCode ?></span>
+                            <?php if ($selectedYear): ?>
+                                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 ms-2">
+                                    <i class="bi bi-calendar-event me-1"></i><?= htmlspecialchars($selectedYear['year_label']) ?>
+                                </span>
+                            <?php endif; ?>
                         </div>
                         <div class="text-muted small">
                             <?php if (!empty($userSubmission['submitted_at'])): ?>
@@ -203,7 +308,11 @@ include __DIR__ . '/includes/header.php';
                 </div>
 
                 <div>
-                    <?php if ($isLockedReadOnly): ?>
+                    <?php if (!$isCurrentYearSelected): ?>
+                        <span class="badge bg-secondary text-white p-2">
+                            <i class="bi bi-archive-fill me-1"></i>Previous Year Report &mdash; Strictly Read-Only
+                        </span>
+                    <?php elseif ($isLockedReadOnly): ?>
                         <span class="badge bg-light text-secondary border p-2">
                             <i class="bi bi-lock-fill me-1"></i>Locked (Contact Admin to reopen editing)
                         </span>
@@ -219,7 +328,25 @@ include __DIR__ . '/includes/header.php';
 
     <div class="row justify-content-center">
         <div class="col-lg-10 col-xl-9">
-            <?php if (!$form || (!$formIsPublished && !$isPreview) || empty($fields)): ?>
+            <?php if (!$isPreview && !$isCurrentYearSelected && !$userSubmission): ?>
+                <!-- ================= PREVIOUS YEAR WITH NO SUBMISSION (READ-ONLY EMPTY STATE) ================= -->
+                <div class="card border-0 shadow-sm rounded-3 text-center py-5">
+                    <div class="card-body p-4">
+                        <i class="bi bi-archive fs-1 text-secondary opacity-50 d-block mb-3"></i>
+                        <h5 class="fw-bold text-dark">No Report Submitted for <?= htmlspecialchars($selectedYear['year_label'] ?? 'Selected Year') ?></h5>
+                        <p class="text-muted mb-3">
+                            You did not submit a report for <strong><?= htmlspecialchars($module['name']) ?></strong> during Annual Year <strong><?= htmlspecialchars($selectedYear['year_label'] ?? '') ?></strong>.
+                            <br>Previous annual reporting cycles are closed and cannot be filled or edited.
+                        </p>
+                        <?php if ($currentYear): ?>
+                            <a href="<?= base_url('module-view.php?module_id=' . $moduleId . '&year_id=' . (int)$currentYear['id']) ?>" class="btn btn-primary btn-sm fw-semibold">
+                                <i class="bi bi-pencil-square me-1"></i> Switch to Current Year (<?= htmlspecialchars($currentYear['year_label']) ?>)
+                            </a>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+            <?php elseif (!$form || (!$formIsPublished && !$isPreview && !$userSubmission) || empty($fields)): ?>
                 <div class="card border-0 shadow-sm rounded-3 text-center py-5">
                     <div class="card-body p-4">
                         <i class="bi bi-ui-checks fs-1 text-secondary opacity-50 d-block mb-3"></i>
@@ -239,18 +366,27 @@ include __DIR__ . '/includes/header.php';
                 </div>
 
             <?php elseif ($isLockedReadOnly): ?>
-                <!-- ================= READ-ONLY SUBMITTED RESPONSE VIEW ================= -->
+                <!-- ================= READ-ONLY SUBMITTED / PREVIOUS YEAR RESPONSE VIEW ================= -->
                 <div class="card border-0 shadow-sm rounded-3">
-                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div>
-                            <h5 class="fw-bold mb-0 text-dark"><?= htmlspecialchars($form['title']) ?></h5>
+                            <div class="d-flex align-items-center gap-2">
+                                <h5 class="fw-bold mb-0 text-dark"><?= htmlspecialchars($form['title']) ?></h5>
+                                <?php if ($selectedYear): ?>
+                                    <span class="badge <?= $isCurrentYearSelected ? 'bg-primary-subtle text-primary' : 'bg-secondary text-white' ?>">
+                                        <?= htmlspecialchars($selectedYear['year_label']) ?><?= !$isCurrentYearSelected ? ' (Read-Only)' : '' ?>
+                                    </span>
+                                <?php endif; ?>
+                            </div>
                             <?php if (!empty($form['description'])): ?>
                                 <small class="text-muted"><?= htmlspecialchars($form['description']) ?></small>
                             <?php endif; ?>
                         </div>
-                        <a href="<?= base_url('export-docx.php?submission_id=' . $userSubmission['id']) ?>" class="btn btn-outline-primary btn-sm">
-                            <i class="bi bi-file-earmark-word-fill me-1"></i> Download My Copy (DOCX)
-                        </a>
+                        <?php if ($userSubmission): ?>
+                            <a href="<?= base_url('export-docx.php?submission_id=' . $userSubmission['id']) ?>" class="btn btn-outline-primary btn-sm">
+                                <i class="bi bi-file-earmark-word-fill me-1"></i> Download My Copy (DOCX)
+                            </a>
+                        <?php endif; ?>
                     </div>
                     <div class="card-body p-4 p-md-5">
                         <?php foreach ($fields as $f): ?>
@@ -319,11 +455,18 @@ include __DIR__ . '/includes/header.php';
             <?php else: ?>
                 <!-- ================= INTERACTIVE DYNAMIC FORM ================= -->
                 <div class="card border-0 shadow-sm rounded-3">
-                    <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+                    <div class="card-header bg-white py-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div>
-                            <h5 class="fw-bold mb-0 text-dark">
-                                <i class="bi bi-ui-checks text-primary me-2"></i><?= htmlspecialchars($form['title']) ?>
-                            </h5>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <h5 class="fw-bold mb-0 text-dark">
+                                    <i class="bi bi-ui-checks text-primary me-2"></i><?= htmlspecialchars($form['title']) ?>
+                                </h5>
+                                <?php if ($selectedYear): ?>
+                                    <span class="badge bg-primary text-white">
+                                        <i class="bi bi-calendar2-check me-1"></i>Annual Year <?= htmlspecialchars($selectedYear['year_label']) ?>
+                                    </span>
+                                <?php endif; ?>
+                            </div>
                             <?php if (!empty($form['description'])): ?>
                                 <small class="text-muted"><?= htmlspecialchars($form['description']) ?></small>
                             <?php endif; ?>
@@ -334,12 +477,13 @@ include __DIR__ . '/includes/header.php';
                     </div>
 
                     <div class="card-body p-4 p-md-5">
-                        <form action="<?= base_url('module-view.php?module_id=' . $moduleId . ($isPreview ? '&preview=1' : '')) ?>"
+                        <form action="<?= base_url('module-view.php?module_id=' . $moduleId . ($selectedYearId ? '&year_id=' . $selectedYearId : '') . ($isPreview ? '&preview=1' : '')) ?>"
                               method="POST"
                               enctype="multipart/form-data"
                               id="dynamic-submission-form">
                             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                             <input type="hidden" name="action" value="submit_dynamic_form">
+                            <input type="hidden" name="annual_year_id" value="<?= (int)$selectedYearId ?>">
                             <input type="hidden" name="submit_mode" id="submit-mode-input" value="submit">
 
                             <?php foreach ($fields as $f): ?>

@@ -14,6 +14,10 @@ $user = get_current_user_data();
 $isAdmin = is_admin();
 $db = getDb();
 
+$currentYear   = get_current_annual_year();
+$currentYearId = $currentYear ? (int)$currentYear['id'] : 0;
+$previousReports = [];
+
 if ($isAdmin) {
     $stats = get_admin_stats();
 
@@ -27,7 +31,7 @@ if ($isAdmin) {
         LIMIT 6
     ")->fetchAll();
 
-    $allModules = $db->query("
+    $stmtMods = $db->prepare("
         SELECT m.*,
                f.id AS form_id,
                f.status AS form_status,
@@ -38,11 +42,14 @@ if ($isAdmin) {
                 JOIN departments d ON d.id = u.department_id AND d.is_active = 1
                 JOIN department_module_assignments dma ON dma.department_id = d.id AND dma.module_id = m.id
                ) AS user_count,
-               (SELECT COUNT(*) FROM form_submissions fs WHERE fs.module_id = m.id) AS sub_count
+               (SELECT COUNT(*) FROM form_submissions fs WHERE fs.module_id = m.id) AS sub_count,
+               (SELECT COUNT(*) FROM form_submissions fs WHERE fs.module_id = m.id AND fs.annual_year_id = :cur_yid) AS current_sub_count
         FROM modules m
         LEFT JOIN forms f ON f.module_id = m.id
         ORDER BY m.name ASC
-    ")->fetchAll();
+    ");
+    $stmtMods->execute([':cur_yid' => $currentYearId]);
+    $allModules = $stmtMods->fetchAll();
 } else {
     $stmtMyMods = $db->prepare("
         SELECT m.*,
@@ -55,18 +62,49 @@ if ($isAdmin) {
                fs.status AS submission_status,
                fs.is_editable AS submission_editable,
                fs.submitted_at AS submitted_at,
-               fs.updated_at AS last_updated_at
+               fs.updated_at AS last_updated_at,
+               (SELECT COUNT(*)
+                FROM form_submissions pfs
+                JOIN annual_years pay ON pay.id = pfs.annual_year_id
+                WHERE pfs.module_id = m.id AND pfs.user_id = :uid3 AND pay.is_current = 0
+               ) AS prev_sub_count
         FROM users u
         JOIN departments d ON d.id = u.department_id AND d.is_active = 1
         JOIN department_module_assignments dma ON dma.department_id = d.id
         JOIN modules m ON m.id = dma.module_id AND m.is_active = 1
         LEFT JOIN forms f ON f.module_id = m.id
-        LEFT JOIN form_submissions fs ON fs.module_id = m.id AND fs.user_id = :uid
+        LEFT JOIN form_submissions fs ON fs.module_id = m.id AND fs.user_id = :uid AND fs.annual_year_id = :cur_yid
         WHERE u.id = :uid2
         ORDER BY m.name ASC
     ");
-    $stmtMyMods->execute([':uid' => $user['id'], ':uid2' => $user['id']]);
+    $stmtMyMods->execute([
+        ':uid'     => $user['id'],
+        ':uid2'    => $user['id'],
+        ':uid3'    => $user['id'],
+        ':cur_yid' => $currentYearId,
+    ]);
     $myModules = $stmtMyMods->fetchAll();
+
+    // Fetch user's Previous Annual Year reports (strictly read-only archive)
+    $stmtPrev = $db->prepare("
+        SELECT s.id AS submission_id,
+               s.module_id,
+               s.annual_year_id,
+               s.status,
+               s.submitted_at,
+               s.updated_at,
+               m.name AS module_name,
+               m.code AS module_code,
+               m.icon AS module_icon,
+               ay.year_label AS annual_year_label
+        FROM form_submissions s
+        JOIN annual_years ay ON ay.id = s.annual_year_id
+        JOIN modules m ON m.id = s.module_id
+        WHERE s.user_id = :uid AND ay.is_current = 0
+        ORDER BY ay.year_label DESC, m.name ASC
+    ");
+    $stmtPrev->execute([':uid' => $user['id']]);
+    $previousReports = $stmtPrev->fetchAll();
 }
 
 include __DIR__ . '/includes/header.php';
@@ -76,11 +114,16 @@ include __DIR__ . '/includes/header.php';
     <!-- Modern Hero Welcome Banner -->
     <div class="arms-hero-banner d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div class="position-relative" style="z-index: 1;">
-            <div class="d-flex align-items-center gap-2 mb-2">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                 <?php if ($isAdmin): ?>
                     <span class="badge bg-danger bg-opacity-75 text-white text-uppercase"><i class="bi bi-shield-fill me-1"></i>JDR Administrator</span>
                 <?php else: ?>
                     <span class="badge bg-primary bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-fill me-1"></i>Staff Member</span>
+                <?php endif; ?>
+                <?php if ($currentYear): ?>
+                    <span class="badge bg-success text-white">
+                        <i class="bi bi-calendar2-check-fill me-1"></i>Active Annual Year: <?= htmlspecialchars($currentYear['year_label']) ?>
+                    </span>
                 <?php endif; ?>
                 <span class="text-white-50 fs-8"><?= date('l, F j, Y') ?></span>
             </div>
@@ -89,7 +132,7 @@ include __DIR__ . '/includes/header.php';
             </h2>
             <p class="text-white-50 mb-0 small">
                 <?php if ($isAdmin): ?>
-                    Manage users, departments, dynamic module forms, submissions, and DOCX reports.
+                    Manage users, departments, annual reporting years, dynamic module forms, submissions, and DOCX reports.
                 <?php else: ?>
                     <?= htmlspecialchars($user['designation'] ?: 'Institutional Staff') ?>
                     <?php if (!empty($user['department'])): ?>
@@ -101,6 +144,9 @@ include __DIR__ . '/includes/header.php';
 
         <?php if ($isAdmin): ?>
             <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
+                <a href="<?= base_url('annual-years.php') ?>" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-calendar-range-fill me-1"></i> Annual Years
+                </a>
                 <a href="<?= base_url('departments.php') ?>" class="btn btn-outline-light btn-sm fw-semibold">
                     <i class="bi bi-buildings-fill me-1"></i> Departments
                 </a>
@@ -113,6 +159,11 @@ include __DIR__ . '/includes/header.php';
             </div>
         <?php else: ?>
             <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
+                <?php if (!empty($previousReports)): ?>
+                    <a href="#previous-annual-reports" class="btn btn-outline-light btn-sm fw-semibold">
+                        <i class="bi bi-archive-fill me-1"></i> Previous Reports (<?= count($previousReports) ?>)
+                    </a>
+                <?php endif; ?>
                 <a href="<?= base_url('profile.php') ?>" class="btn btn-light btn-sm fw-semibold">
                     <i class="bi bi-person-circle me-1 text-primary"></i> Update My Profile
                 </a>
@@ -218,16 +269,22 @@ include __DIR__ . '/includes/header.php';
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <div class="text-muted fs-8 fw-semibold text-uppercase">Form Submissions</div>
-                            <div class="fs-3 fw-bold text-dark mt-1"><?= $stats['total_submissions'] ?></div>
-                            <div class="text-muted fs-8 mt-1"><i class="bi bi-file-earmark-word text-info me-1"></i>DOCX export ready</div>
+                            <div class="fs-3 fw-bold text-dark mt-1"><?= (int)($stats['current_year_submissions'] ?? $stats['total_submissions']) ?></div>
+                            <div class="text-muted fs-8 mt-1">
+                                <i class="bi bi-calendar2-check text-info me-1"></i><?= $currentYear ? htmlspecialchars($currentYear['year_label']) : 'Current Year' ?>
+                                &bull; <?= (int)$stats['total_submissions'] ?> all-time
+                            </div>
                         </div>
                         <div class="stat-icon bg-info bg-opacity-10 text-info">
                             <i class="bi bi-inbox-fill"></i>
                         </div>
                     </div>
-                    <div class="mt-3 pt-2 border-top">
+                    <div class="mt-3 pt-2 border-top d-flex justify-content-between">
                         <a href="<?= base_url('module-submissions.php') ?>" class="text-decoration-none small text-info-emphasis fw-semibold">
-                            View All Submissions &rarr;
+                            View Submissions &rarr;
+                        </a>
+                        <a href="<?= base_url('annual-years.php') ?>" class="text-decoration-none small text-secondary fw-semibold">
+                            Years &rarr;
                         </a>
                     </div>
                 </div>
@@ -280,8 +337,11 @@ include __DIR__ . '/includes/header.php';
                                             </span>
                                         </td>
                                         <td>
-                                            <span class="text-dark fw-semibold small"><?= (int)$mod['sub_count'] ?></span>
+                                            <span class="text-dark fw-semibold small"><?= (int)$mod['current_sub_count'] ?></span>
                                             <span class="text-muted fs-9">/ <?= (int)$mod['user_count'] ?> users</span>
+                                            <?php if ((int)$mod['sub_count'] > (int)$mod['current_sub_count']): ?>
+                                                <div class="text-muted fs-9"><?= (int)$mod['sub_count'] ?> total all years</div>
+                                            <?php endif; ?>
                                         </td>
                                         <td class="text-end">
                                             <div class="d-inline-flex gap-1">
@@ -363,13 +423,24 @@ include __DIR__ . '/includes/header.php';
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body p-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div>
-                    <h4 class="fw-bold text-dark mb-1"><i class="bi bi-collection-fill text-primary me-2"></i>My Department Modules</h4>
+                    <h4 class="fw-bold text-dark mb-1">
+                        <i class="bi bi-collection-fill text-primary me-2"></i>My Department Modules
+                        <?php if ($currentYear): ?>
+                            <span class="badge bg-success-subtle text-success border border-success border-opacity-25 fs-7 ms-2 align-middle">
+                                <i class="bi bi-calendar2-check-fill me-1"></i>Annual Year <?= htmlspecialchars($currentYear['year_label']) ?>
+                            </span>
+                        <?php endif; ?>
+                    </h4>
                     <p class="text-muted mb-0">
-                        Modules assigned to your department
+                        You can fill and edit forms for the active Annual Reporting Year
+                        <?php if ($currentYear): ?>
+                            (<strong><?= htmlspecialchars($currentYear['year_label']) ?></strong>)
+                        <?php endif; ?>
+                        under your department
                         <?php if (!empty($user['department'])): ?>
                             (<strong><?= htmlspecialchars($user['department']) ?></strong>)
-                        <?php endif; ?>
-                        appear below. Open any module to fill in its form or review your submission.
+                        <?php endif; ?>.
+                        Previous years can be viewed read-only below or inside each module.
                     </p>
                 </div>
                 <?php if (!empty($user['department'])): ?>
@@ -454,10 +525,15 @@ include __DIR__ . '/includes/header.php';
                                     </div>
                                 </div>
 
-                                <div class="d-grid">
-                                    <a href="<?= base_url('module-view.php?module_id=' . $mod['id']) ?>" class="btn <?= $btnClass ?> btn-sm fw-semibold">
+                                <div class="d-grid gap-2">
+                                    <a href="<?= base_url('module-view.php?module_id=' . $mod['id'] . ($currentYearId ? '&year_id=' . $currentYearId : '')) ?>" class="btn <?= $btnClass ?> btn-sm fw-semibold">
                                         <i class="bi bi-pencil-square me-1"></i> <?= $btnLabel ?>
                                     </a>
+                                    <?php if ((int)($mod['prev_sub_count'] ?? 0) > 0): ?>
+                                        <a href="#previous-annual-reports" class="btn btn-outline-secondary btn-sm fs-8">
+                                            <i class="bi bi-archive me-1"></i> View <?= (int)$mod['prev_sub_count'] ?> Previous Year Report<?= ((int)$mod['prev_sub_count'] > 1) ? 's' : '' ?> (Read-Only)
+                                        </a>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                         </div>
@@ -465,6 +541,78 @@ include __DIR__ . '/includes/header.php';
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>
+
+        <!-- Previous Annual Reports (Strictly Read-Only Archive) -->
+        <div class="card border-0 shadow-sm rounded-3 mt-4" id="previous-annual-reports">
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <h5 class="fw-bold mb-0 text-dark">
+                        <i class="bi bi-archive-fill text-secondary me-2"></i>Previous Annual Reports
+                        <span class="badge bg-secondary-subtle text-secondary border ms-2 fs-8">Read-Only Archive</span>
+                    </h5>
+                    <small class="text-muted">View your past annual year submissions. Historical reports are locked and cannot be edited.</small>
+                </div>
+                <span class="badge bg-light text-secondary border"><?= count($previousReports) ?> Archived Report<?= count($previousReports) === 1 ? '' : 's' ?></span>
+            </div>
+            <?php if (empty($previousReports)): ?>
+                <div class="card-body text-center py-4 text-muted small">
+                    <i class="bi bi-clock-history fs-3 d-block mb-2 opacity-50"></i>
+                    No previous annual year reports found yet. Completed reports from earlier annual cycles will appear here in read-only mode.
+                </div>
+            <?php else: ?>
+                <div class="table-responsive">
+                    <table class="table table-arms align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Annual Year</th>
+                                <th>Module</th>
+                                <th>Status</th>
+                                <th>Submitted Date</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($previousReports as $pr): ?>
+                                <?php $prMeta = get_submission_status_meta($pr['status']); ?>
+                                <tr>
+                                    <td>
+                                        <span class="badge bg-secondary text-white">
+                                            <i class="bi bi-calendar-event me-1"></i><?= htmlspecialchars($pr['annual_year_label']) ?>
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <div class="fw-bold text-dark">
+                                            <i class="bi <?= htmlspecialchars($pr['module_icon'] ?: 'bi-box-seam') ?> text-primary me-1"></i>
+                                            <?= htmlspecialchars($pr['module_name']) ?>
+                                        </div>
+                                        <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($pr['module_code']) ?></span>
+                                    </td>
+                                    <td>
+                                        <span class="badge <?= $prMeta['badge'] ?>">
+                                            <i class="bi <?= $prMeta['icon'] ?> me-1"></i><?= $prMeta['label'] ?>
+                                        </span>
+                                        <span class="badge bg-light text-secondary border fs-9 ms-1"><i class="bi bi-lock-fill me-1"></i>Read-Only</span>
+                                    </td>
+                                    <td class="text-muted small">
+                                        <?= !empty($pr['submitted_at']) ? format_datetime($pr['submitted_at']) : format_datetime($pr['updated_at']) ?>
+                                    </td>
+                                    <td class="text-end">
+                                        <div class="d-inline-flex gap-1">
+                                            <a href="<?= base_url('module-view.php?module_id=' . (int)$pr['module_id'] . '&year_id=' . (int)$pr['annual_year_id']) ?>" class="btn btn-sm btn-outline-primary">
+                                                <i class="bi bi-eye-fill me-1"></i>View Report
+                                            </a>
+                                            <a href="<?= base_url('export-docx.php?submission_id=' . (int)$pr['submission_id']) ?>" class="btn btn-sm btn-outline-success" title="Download DOCX">
+                                                <i class="bi bi-file-earmark-word-fill"></i>
+                                            </a>
+                                        </div>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </div>
 
     <?php endif; ?>
 </div>

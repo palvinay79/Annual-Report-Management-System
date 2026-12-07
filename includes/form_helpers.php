@@ -440,11 +440,13 @@ function get_submission_bundle(PDO $db, int $submissionId): ?array {
         SELECT s.*,
                u.full_name AS user_name, u.email AS user_email, u.designation AS user_designation,
                m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
-               f.title AS form_title, f.description AS form_description, f.status AS form_status
+               f.title AS form_title, f.description AS form_description, f.status AS form_status,
+               ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current
         FROM form_submissions s
         JOIN users u ON s.user_id = u.id
         JOIN modules m ON s.module_id = m.id
         JOIN forms f ON s.form_id = f.id
+        LEFT JOIN annual_years ay ON s.annual_year_id = ay.id
         WHERE s.id = :sid
         LIMIT 1
     ");
@@ -550,15 +552,39 @@ function process_user_form_submission(
     int $userId,
     string $submitMode,
     array $postData,
-    array $filesData
+    array $filesData,
+    int $annualYearId = 0
 ): array {
     $catalog = get_field_type_catalog();
     $isFinalSubmit = ($submitMode === 'submit');
     $errors = [];
 
-    // Check if submission exists already
-    $stmtEx = $db->prepare("SELECT * FROM form_submissions WHERE module_id = :mid AND user_id = :uid LIMIT 1");
-    $stmtEx->execute([':mid' => $module['id'], ':uid' => $userId]);
+    // Enforce Current Annual Year only: users cannot submit or edit previous/non-current annual years
+    $stmtCurYear = $db->query("SELECT * FROM annual_years WHERE is_current = 1 ORDER BY id DESC LIMIT 1");
+    $currentYear = $stmtCurYear ? $stmtCurYear->fetch() : null;
+    if (!$currentYear) {
+        return [
+            'ok'            => false,
+            'errors'        => ['No active Annual Year is configured. Please ask the JDR Administrator to set the current Annual Year.'],
+            'submission_id' => null,
+            'status'        => 'draft',
+        ];
+    }
+    if ($annualYearId <= 0) {
+        $annualYearId = (int)$currentYear['id'];
+    }
+    if ($annualYearId !== (int)$currentYear['id']) {
+        return [
+            'ok'            => false,
+            'errors'        => ['Only the current Annual Year (' . $currentYear['year_label'] . ') can be filled or edited. Previous annual reports are strictly read-only.'],
+            'submission_id' => null,
+            'status'        => 'submitted',
+        ];
+    }
+
+    // Check if submission exists already for this module, user, and annual year
+    $stmtEx = $db->prepare("SELECT * FROM form_submissions WHERE module_id = :mid AND user_id = :uid AND annual_year_id = :yid LIMIT 1");
+    $stmtEx->execute([':mid' => $module['id'], ':uid' => $userId, ':yid' => $annualYearId]);
     $existingSub = $stmtEx->fetch();
 
     // Enforce editing lock: once submitted, user cannot edit unless admin reopened (is_editable = 1)
@@ -718,13 +744,14 @@ function process_user_form_submission(
             ]);
         } else {
             $stmtIns = $db->prepare("
-                INSERT INTO form_submissions (form_id, module_id, user_id, status, is_editable, submitted_at, created_at, updated_at)
-                VALUES (:fid, :mid, :uid, :status, :edit, :sat, :cat, :uat)
+                INSERT INTO form_submissions (form_id, module_id, user_id, annual_year_id, status, is_editable, submitted_at, created_at, updated_at)
+                VALUES (:fid, :mid, :uid, :yid, :status, :edit, :sat, :cat, :uat)
             ");
             $stmtIns->execute([
                 ':fid'    => $form['id'],
                 ':mid'    => $module['id'],
                 ':uid'    => $userId,
+                ':yid'    => $annualYearId,
                 ':status' => $newStatus,
                 ':edit'   => $isEditable,
                 ':sat'    => $submittedAt,

@@ -49,9 +49,11 @@ function getDb(): ?PDO {
             $dsn = "mysql:host={$mysql['host']};port={$mysql['port']};dbname={$mysql['database']};charset={$mysql['charset']}";
             $pdo = new PDO($dsn, $mysql['username'], $mysql['password'], $options);
             ensureMySqlSchema($pdo);
+            ensureAppSettingsSchema($pdo, 'mysql');
             ensureUserProfileColumns($pdo, 'mysql');
             ensureDepartmentSchema($pdo, 'mysql');
             ensureDynamicFormsSchema($pdo, 'mysql');
+            ensureAnnualYearsSchema($pdo, 'mysql');
             return $pdo;
         } catch (Throwable $e) {
             $mysqlError = $e->getMessage();
@@ -62,9 +64,11 @@ function getDb(): ?PDO {
                     $dsn2 = "mysql:host={$altHost};port={$mysql['port']};dbname={$mysql['database']};charset={$mysql['charset']}";
                     $pdo = new PDO($dsn2, $mysql['username'], $mysql['password'], $options);
                     ensureMySqlSchema($pdo);
+                    ensureAppSettingsSchema($pdo, 'mysql');
                     ensureUserProfileColumns($pdo, 'mysql');
                     ensureDepartmentSchema($pdo, 'mysql');
                     ensureDynamicFormsSchema($pdo, 'mysql');
+                    ensureAnnualYearsSchema($pdo, 'mysql');
                     return $pdo;
                 } catch (Throwable $e2) {
                     // ignore secondary host try
@@ -100,9 +104,11 @@ function getDb(): ?PDO {
         $pdo->exec("PRAGMA foreign_keys = ON;");
 
         initSqliteSchema($pdo);
+        ensureAppSettingsSchema($pdo, 'sqlite');
         ensureUserProfileColumns($pdo, 'sqlite');
         ensureDepartmentSchema($pdo, 'sqlite');
         ensureDynamicFormsSchema($pdo, 'sqlite');
+        ensureAnnualYearsSchema($pdo, 'sqlite');
         return $pdo;
     } catch (Throwable $e) {
         $sqliteError = $e->getMessage();
@@ -188,8 +194,65 @@ function ensureUserProfileColumns(PDO $pdo, string $driver): void {
 }
 
 /**
+ * Creates a lightweight key/value app_settings table so one-time seeds and migrations
+ * never re-run after an admin intentionally deletes or modifies records.
+ */
+function ensureAppSettingsSchema(PDO $pdo, string $driver): void {
+    try {
+        if ($driver === 'mysql') {
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS app_settings (
+                setting_key VARCHAR(100) PRIMARY KEY,
+                setting_value TEXT NULL,
+                updated_at DATETIME NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            ");
+        } else {
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS app_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NULL,
+                updated_at DATETIME NULL
+            );
+            ");
+        }
+    } catch (Throwable $e) {
+        error_log("App Settings Migration Notice: " . $e->getMessage());
+    }
+}
+
+function get_app_setting(PDO $pdo, string $key): ?string {
+    try {
+        $stmt = $pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key = :k LIMIT 1");
+        $stmt->execute([':k' => $key]);
+        $val = $stmt->fetchColumn();
+        return ($val === false) ? null : (string)$val;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+function set_app_setting(PDO $pdo, string $key, string $value): void {
+    try {
+        $now = date('Y-m-d H:i:s');
+        $chk = $pdo->prepare("SELECT setting_key FROM app_settings WHERE setting_key = :k LIMIT 1");
+        $chk->execute([':k' => $key]);
+        if ($chk->fetchColumn() !== false) {
+            $pdo->prepare("UPDATE app_settings SET setting_value = :v, updated_at = :u WHERE setting_key = :k")
+                ->execute([':v' => $value, ':u' => $now, ':k' => $key]);
+        } else {
+            $pdo->prepare("INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (:k, :v, :u)")
+                ->execute([':k' => $key, ':v' => $value, ':u' => $now]);
+        }
+    } catch (Throwable $e) {
+        error_log("Set App Setting Notice: " . $e->getMessage());
+    }
+}
+
+/**
  * Non-destructive migration for Departments and Department Module Assignments.
- * Seeds default departments on first run and migrates existing users/assignments cleanly.
+ * Seeds default departments strictly ONCE on initial bootstrap (never re-seeds after deletion,
+ * and never auto-assigns new departments to unrelated users).
  */
 function ensureDepartmentSchema(PDO $pdo, string $driver): void {
     try {
@@ -255,7 +318,12 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
             ");
         }
 
-        // Seed initial Departments if empty
+        // Run initial seed & legacy migration strictly ONCE so admin deletions/changes are always respected
+        if (get_app_setting($pdo, 'departments_initialized') === '1') {
+            return;
+        }
+
+        // Seed initial Departments ONLY if empty on first-ever setup
         $deptCount = (int)$pdo->query("SELECT COUNT(*) FROM departments")->fetchColumn();
         if ($deptCount === 0) {
             $now = date('Y-m-d H:i:s');
@@ -271,7 +339,7 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
             }
         }
 
-        // Link existing users who do not have a department_id yet
+        // One-time linking for initial demo/legacy users who match a seeded department (no blind fallback!)
         $unlinkedUsers = $pdo->query("SELECT id, email, designation, department FROM users WHERE department_id IS NULL")->fetchAll();
         if (!empty($unlinkedUsers)) {
             $allDepts = $pdo->query("SELECT id, name, code FROM departments ORDER BY id ASC")->fetchAll();
@@ -284,17 +352,17 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
                 foreach ($unlinkedUsers as $u) {
                     $hay = strtolower(($u['designation'] ?? '') . ' ' . ($u['department'] ?? '') . ' ' . ($u['email'] ?? ''));
                     $chosen = null;
-                    if (strpos($hay, 'computer') !== false || strpos($hay, 'ananya') !== false) {
-                        $chosen = $deptByCode['DEPT_CSE'] ?? $allDepts[0];
-                    } elseif (strpos($hay, 'mechanical') !== false || strpos($hay, 'rajesh') !== false) {
-                        $chosen = $deptByCode['DEPT_MECH'] ?? $allDepts[0];
-                    } elseif (strpos($hay, 'scientist') !== false || strpos($hay, 'vikram') !== false) {
-                        $chosen = $deptByCode['DEPT_ARS'] ?? $allDepts[0];
-                    } elseif (strpos($hay, 'jdr') !== false || strpos($hay, 'director') !== false) {
-                        $chosen = $deptByCode['DEPT_DOR'] ?? $allDepts[0];
-                    } else {
+                    if ((strpos($hay, 'computer') !== false || strpos($hay, 'ananya') !== false) && isset($deptByCode['DEPT_CSE'])) {
+                        $chosen = $deptByCode['DEPT_CSE'];
+                    } elseif ((strpos($hay, 'mechanical') !== false || strpos($hay, 'rajesh') !== false) && isset($deptByCode['DEPT_MECH'])) {
+                        $chosen = $deptByCode['DEPT_MECH'];
+                    } elseif ((strpos($hay, 'scientist') !== false || strpos($hay, 'vikram') !== false) && isset($deptByCode['DEPT_ARS'])) {
+                        $chosen = $deptByCode['DEPT_ARS'];
+                    } elseif ((strpos($hay, 'jdr') !== false || strpos($hay, 'director') !== false) && isset($deptByCode['DEPT_DOR'])) {
+                        $chosen = $deptByCode['DEPT_DOR'];
+                    } elseif (!empty($u['department'])) {
                         foreach ($allDepts as $d) {
-                            if (!empty($u['department']) && stripos($d['name'], $u['department']) !== false) {
+                            if (strcasecmp($d['name'], trim($u['department'])) === 0) {
                                 $chosen = $d;
                                 break;
                             }
@@ -307,7 +375,7 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
             }
         }
 
-        // Migrate legacy user_module_assignments into department_module_assignments if table is empty
+        // One-time migration of legacy user_module_assignments into department_module_assignments
         $dmaCount = (int)$pdo->query("SELECT COUNT(*) FROM department_module_assignments")->fetchColumn();
         if ($dmaCount === 0) {
             if ($driver === 'mysql') {
@@ -351,8 +419,185 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
                 }
             }
         }
+
+        set_app_setting($pdo, 'departments_initialized', '1');
     } catch (Throwable $e) {
         error_log("Department Migration Notice: " . $e->getMessage());
+    }
+}
+
+/**
+ * Non-destructive migration for Annual Reporting Years (e.g. 2025-2026, 2026-2027)
+ * and linking form_submissions per (module_id, user_id, annual_year_id).
+ */
+function ensureAnnualYearsSchema(PDO $pdo, string $driver): void {
+    try {
+        if ($driver === 'mysql') {
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS annual_years (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                year_label VARCHAR(50) NOT NULL UNIQUE,
+                start_date DATE NULL,
+                end_date DATE NULL,
+                is_current TINYINT(1) NOT NULL DEFAULT 0,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            ");
+        } else {
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS annual_years (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                year_label TEXT NOT NULL UNIQUE,
+                start_date TEXT NULL,
+                end_date TEXT NULL,
+                is_current INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NULL
+            );
+            ");
+        }
+
+        // Seed initial Annual Years strictly ONCE on first setup
+        if (get_app_setting($pdo, 'annual_years_initialized') !== '1') {
+            $ayCount = (int)$pdo->query("SELECT COUNT(*) FROM annual_years")->fetchColumn();
+            if ($ayCount === 0) {
+                $now = date('Y-m-d H:i:s');
+                $curY = (int)date('Y');
+                // Academic / Annual cycle e.g. 2025-2026, 2026-2027
+                $startY = ((int)date('n') >= 4) ? $curY : ($curY - 1);
+                $prevY1 = $startY - 1;
+                $prevY2 = $startY - 2;
+
+                $insAy = $pdo->prepare("
+                    INSERT INTO annual_years (year_label, start_date, end_date, is_current, is_active, created_at, updated_at)
+                    VALUES (:lbl, :sd, :ed, :cur, 1, :cat, :uat)
+                ");
+                $seedYears = [
+                    [$prevY2 . '-' . ($prevY2 + 1), $prevY2 . '-04-01', ($prevY2 + 1) . '-03-31', 0],
+                    [$prevY1 . '-' . ($prevY1 + 1), $prevY1 . '-04-01', ($prevY1 + 1) . '-03-31', 0],
+                    [$startY . '-' . ($startY + 1), $startY . '-04-01', ($startY + 1) . '-03-31', 1],
+                ];
+                foreach ($seedYears as $sy) {
+                    $insAy->execute([
+                        ':lbl' => $sy[0],
+                        ':sd'  => $sy[1],
+                        ':ed'  => $sy[2],
+                        ':cur' => $sy[3],
+                        ':cat' => $now,
+                        ':uat' => $now,
+                    ]);
+                }
+            }
+            set_app_setting($pdo, 'annual_years_initialized', '1');
+        }
+
+        // Determine fallback current year ID for existing submissions
+        $defaultYearId = $pdo->query("SELECT id FROM annual_years WHERE is_current = 1 ORDER BY id DESC LIMIT 1")->fetchColumn();
+        if (!$defaultYearId) {
+            $defaultYearId = $pdo->query("SELECT id FROM annual_years ORDER BY id DESC LIMIT 1")->fetchColumn();
+        }
+        $defaultYearId = $defaultYearId ? (int)$defaultYearId : null;
+
+        // Ensure form_submissions has annual_year_id and unique key on (module_id, user_id, annual_year_id)
+        if ($driver === 'mysql') {
+            $hasTable = $pdo->query("SHOW TABLES LIKE 'form_submissions'")->rowCount() > 0;
+            if (!$hasTable) {
+                return;
+            }
+            $cols = [];
+            foreach ($pdo->query("SHOW COLUMNS FROM form_submissions")->fetchAll() as $c) {
+                $cols[] = strtolower($c['Field']);
+            }
+            if (!in_array('annual_year_id', $cols, true)) {
+                $pdo->exec("ALTER TABLE form_submissions ADD COLUMN annual_year_id INT UNSIGNED NULL AFTER user_id");
+            }
+            if ($defaultYearId) {
+                $pdo->prepare("UPDATE form_submissions SET annual_year_id = :yid WHERE annual_year_id IS NULL")
+                    ->execute([':yid' => $defaultYearId]);
+            }
+
+            // Replace old unique index uq_sub_module_user with uq_sub_module_user_year
+            $indexes = $pdo->query("SHOW INDEX FROM form_submissions")->fetchAll();
+            $indexNames = array_unique(array_map(fn($r) => $r['Key_name'], $indexes));
+
+            if (in_array('uq_sub_module_user', $indexNames, true)) {
+                if (!in_array('idx_fs_module', $indexNames, true)) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD INDEX idx_fs_module (module_id)");
+                }
+                $pdo->exec("ALTER TABLE form_submissions DROP INDEX uq_sub_module_user");
+            }
+            if (!in_array('uq_sub_module_user_year', $indexNames, true)) {
+                $pdo->exec("ALTER TABLE form_submissions ADD UNIQUE KEY uq_sub_module_user_year (module_id, user_id, annual_year_id)");
+            }
+            if (!in_array('idx_fs_annual_year', $indexNames, true)) {
+                $pdo->exec("ALTER TABLE form_submissions ADD INDEX idx_fs_annual_year (annual_year_id)");
+            }
+        } else {
+            $tableSql = $pdo->query("SELECT sql FROM sqlite_master WHERE type='table' AND name='form_submissions'")->fetchColumn();
+            if (!$tableSql) {
+                return;
+            }
+            $cols = [];
+            foreach ($pdo->query("PRAGMA table_info(form_submissions)")->fetchAll() as $c) {
+                $cols[] = strtolower($c['name']);
+            }
+            $hasCol = in_array('annual_year_id', $cols, true);
+            $hasNewUnique = (stripos((string)$tableSql, 'annual_year_id') !== false && preg_match('/UNIQUE\s*\(\s*module_id\s*,\s*user_id\s*,\s*annual_year_id\s*\)/i', (string)$tableSql));
+
+            if (!$hasCol || !$hasNewUnique) {
+                $pdo->exec("PRAGMA foreign_keys = OFF;");
+                $pdo->beginTransaction();
+                try {
+                    $pdo->exec("
+                        CREATE TABLE form_submissions_v2 (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            form_id INTEGER NOT NULL,
+                            module_id INTEGER NOT NULL,
+                            user_id INTEGER NOT NULL,
+                            annual_year_id INTEGER NULL,
+                            status TEXT NOT NULL DEFAULT 'draft',
+                            is_editable INTEGER NOT NULL DEFAULT 1,
+                            submitted_at DATETIME,
+                            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            UNIQUE(module_id, user_id, annual_year_id),
+                            FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE,
+                            FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+                            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                            FOREIGN KEY (annual_year_id) REFERENCES annual_years(id) ON DELETE RESTRICT
+                        );
+                    ");
+
+                    $yearExpr = $hasCol
+                        ? ('COALESCE(annual_year_id, ' . ($defaultYearId ? (int)$defaultYearId : 'NULL') . ')')
+                        : ($defaultYearId ? (int)$defaultYearId : 'NULL');
+
+                    $pdo->exec("
+                        INSERT INTO form_submissions_v2 (id, form_id, module_id, user_id, annual_year_id, status, is_editable, submitted_at, created_at, updated_at)
+                        SELECT id, form_id, module_id, user_id, {$yearExpr}, status, is_editable, submitted_at, created_at, updated_at
+                        FROM form_submissions
+                    ");
+                    $pdo->exec("DROP TABLE form_submissions;");
+                    $pdo->exec("ALTER TABLE form_submissions_v2 RENAME TO form_submissions;");
+                    $pdo->commit();
+                } catch (Throwable $e) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    throw $e;
+                } finally {
+                    $pdo->exec("PRAGMA foreign_keys = ON;");
+                }
+            } elseif ($defaultYearId) {
+                $pdo->prepare("UPDATE form_submissions SET annual_year_id = :yid WHERE annual_year_id IS NULL")
+                    ->execute([':yid' => $defaultYearId]);
+            }
+        }
+    } catch (Throwable $e) {
+        error_log("Annual Years Migration Notice: " . $e->getMessage());
     }
 }
 

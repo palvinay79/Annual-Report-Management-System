@@ -9,6 +9,7 @@ require_once __DIR__ . '/functions.php';
 
 $currentUser = get_current_user_data();
 $currentUri = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+$activeAnnualYear = $currentUser ? get_current_annual_year() : null;
 
 $initials = 'U';
 if ($currentUser && !empty($currentUser['full_name'])) {
@@ -55,6 +56,18 @@ if ($currentUser && !empty($currentUser['full_name'])) {
 
         <div class="d-flex align-items-center gap-2 gap-md-3">
             <?php if ($currentUser): ?>
+                <?php if ($activeAnnualYear): ?>
+                    <?php if (is_admin()): ?>
+                        <a href="<?= base_url('annual-years.php') ?>" class="btn btn-sm btn-primary-subtle border border-primary border-opacity-25 text-primary fw-semibold fs-8 d-none d-sm-inline-flex align-items-center" title="Manage Current Annual Year">
+                            <i class="bi bi-calendar2-check-fill me-1"></i>Year: <?= htmlspecialchars($activeAnnualYear['year_label']) ?>
+                        </a>
+                    <?php else: ?>
+                        <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 py-2 px-2 fs-8 d-none d-sm-inline-flex align-items-center" title="Active Annual Reporting Year">
+                            <i class="bi bi-calendar2-check-fill me-1"></i>Annual Year: <?= htmlspecialchars($activeAnnualYear['year_label']) ?>
+                        </span>
+                    <?php endif; ?>
+                <?php endif; ?>
+
                 <!-- Quick Switch Account View -->
                 <div class="dropdown">
                     <a class="btn btn-light border btn-sm dropdown-toggle fs-8 fw-semibold text-secondary" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">

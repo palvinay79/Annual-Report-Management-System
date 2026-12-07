@@ -37,7 +37,8 @@ if ($submissionId > 0) {
     $sub = $bundle['submission'];
     $docTitle = $sub['module_name'];
     $safeUser = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $sub['user_name']);
-    $filename = format_submission_code((int)$sub['id']) . '_' . trim($safeUser, '_') . '.docx';
+    $yearPart = !empty($sub['annual_year_label']) ? ('_' . preg_replace('/[^a-zA-Z0-9_-]+/', '_', $sub['annual_year_label'])) : '';
+    $filename = format_submission_code((int)$sub['id']) . $yearPart . '_' . trim($safeUser, '_') . '.docx';
 } elseif (!empty($submissionIds) && is_array($submissionIds)) {
     // Bulk selected submissions export (Admin only)
     require_admin();
@@ -78,6 +79,12 @@ if ($submissionId > 0) {
         WHERE s.module_id = :mid
     ";
     $params = [':mid' => $moduleId];
+
+    $yearFilter = !empty($_REQUEST['year_id']) ? (int)$_REQUEST['year_id'] : 0;
+    if ($yearFilter > 0) {
+        $sql .= " AND s.annual_year_id = :yid";
+        $params[':yid'] = $yearFilter;
+    }
 
     $status = trim($_REQUEST['status'] ?? '');
     if (in_array($status, ['draft', 'submitted', 'reopened'], true)) {

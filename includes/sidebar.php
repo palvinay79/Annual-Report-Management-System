@@ -92,6 +92,12 @@ if (!empty($user['full_name'])) {
                 </a>
             </li>
             <li class="nav-item">
+                <a href="<?= base_url('annual-years.php') ?>" class="nav-link <?= is_active('annual-years.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-calendar-range-fill"></i>
+                    <span class="sidebar-link-text">Annual Years</span>
+                </a>
+            </li>
+            <li class="nav-item">
                 <a href="<?= base_url('modules.php') ?>" class="nav-link <?= (is_active('modules.php', $path) || is_active('module-builder.php', $path) || is_active('module-users.php', $path)) ? 'active' : '' ?>">
                     <i class="bi bi-boxes"></i>
                     <span class="sidebar-link-text">Modules & Manage Form</span>
@@ -124,6 +130,13 @@ if (!empty($user['full_name'])) {
                     </li>
                 <?php endforeach; ?>
             <?php endif; ?>
+            <li class="nav-heading">Archives</li>
+            <li class="nav-item">
+                <a href="<?= base_url('dashboard.php#previous-annual-reports') ?>" class="nav-link">
+                    <i class="bi bi-archive-fill"></i>
+                    <span class="sidebar-link-text">Previous Reports</span>
+                </a>
+            </li>
         <?php endif; ?>
     </ul>
 

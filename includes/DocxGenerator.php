@@ -95,11 +95,13 @@ class DocxGenerator {
             . '<w:t>' . $this->x($sub['form_title'] . ' (' . $sub['module_code'] . ')') . '</w:t></w:r></w:p>';
 
         // 4. Submission Metadata Summary Table
+        $annualYearLabel = !empty($sub['annual_year_label']) ? (string)$sub['annual_year_label'] : '—';
         $metaRows = [
-            ['Submission ID', $subCode, 'Submission Status', $statusMeta['label']],
+            ['Submission ID', $subCode, 'Annual Reporting Year', $annualYearLabel],
+            ['Submission Status', $statusMeta['label'], 'Module Code', $sub['module_code']],
             ['Submitted By', $sub['user_name'] . (!empty($sub['user_designation']) ? ' — ' . $sub['user_designation'] : ''), 'User Email', $sub['user_email']],
-            ['Module Name', $sub['module_name'], 'Module Code', $sub['module_code']],
-            ['Submission Date', $subDate, 'Last Updated', $updatedDate],
+            ['Module Name', $sub['module_name'], 'Submission Date', $subDate],
+            ['Last Updated', $updatedDate, 'Portal', $this->portalName],
         ];
         $xml .= $this->buildMetadataTableXml($metaRows);
 

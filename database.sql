@@ -18,6 +18,27 @@ DROP TABLE IF EXISTS user_module_assignments;
 DROP TABLE IF EXISTS modules;
 DROP TABLE IF EXISTS users;
 DROP TABLE IF EXISTS departments;
+DROP TABLE IF EXISTS annual_years;
+DROP TABLE IF EXISTS app_settings;
+
+-- 0. App Settings Table
+CREATE TABLE app_settings (
+    setting_key VARCHAR(100) PRIMARY KEY,
+    setting_value TEXT NULL,
+    updated_at DATETIME NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 0b. Annual Reporting Years Table
+CREATE TABLE annual_years (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    year_label VARCHAR(50) NOT NULL UNIQUE,
+    start_date DATE NULL,
+    end_date DATE NULL,
+    is_current TINYINT(1) NOT NULL DEFAULT 0,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 1. Departments Table
 CREATE TABLE departments (
@@ -123,21 +144,25 @@ CREATE TABLE form_fields (
     CONSTRAINT fk_ff_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Form Submissions (User responses per module/form)
+-- 6. Form Submissions (User responses per module/form/annual year)
 CREATE TABLE form_submissions (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     form_id INT UNSIGNED NOT NULL,
     module_id INT UNSIGNED NOT NULL,
     user_id INT UNSIGNED NOT NULL,
+    annual_year_id INT UNSIGNED NULL,
     status ENUM('draft', 'submitted', 'reopened') NOT NULL DEFAULT 'draft',
     is_editable TINYINT(1) NOT NULL DEFAULT 1,
     submitted_at DATETIME NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY uq_sub_module_user (module_id, user_id),
+    INDEX idx_fs_module (module_id),
+    INDEX idx_fs_annual_year (annual_year_id),
+    UNIQUE KEY uq_sub_module_user_year (module_id, user_id, annual_year_id),
     CONSTRAINT fk_fs_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE,
     CONSTRAINT fk_fs_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
-    CONSTRAINT fk_fs_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    CONSTRAINT fk_fs_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_fs_annual_year FOREIGN KEY (annual_year_id) REFERENCES annual_years(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 7. Form Submission Values
@@ -173,6 +198,15 @@ SET FOREIGN_KEY_CHECKS = 1;
 -- =====================================================================
 -- SEED DATA (Default password: admin123)
 -- =====================================================================
+
+INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES
+('departments_initialized', '1', NOW()),
+('annual_years_initialized', '1', NOW());
+
+INSERT INTO annual_years (id, year_label, start_date, end_date, is_current, is_active) VALUES
+(1, '2024-2025', '2024-04-01', '2025-03-31', 0, 1),
+(2, '2025-2026', '2025-04-01', '2026-03-31', 0, 1),
+(3, '2026-2027', '2026-04-01', '2027-03-31', 1, 1);
 
 INSERT INTO departments (id, name, code, description) VALUES
 (1, 'Computer Science & Engineering', 'DEPT_CSE', 'Computing systems, AI, and software engineering.'),
@@ -222,8 +256,8 @@ INSERT INTO form_fields (id, form_id, field_type, field_label, field_name, place
 (13, 2, 'number', 'Impact Factor or Patent Number', 'impact_or_num', 'e.g. 6.85', NULL, NULL, NULL, 0, 7, 1),
 (14, 2, 'richtext', 'Abstract & Research Significance', 'abstract_text', 'Provide a detailed summary of the research methodology and findings...', NULL, NULL, NULL, 1, 8, 1);
 
-INSERT INTO form_submissions (id, form_id, module_id, user_id, status, is_editable, submitted_at, created_at, updated_at) VALUES
-(1, 1, 1, 2, 'submitted', 0, NOW(), NOW(), NOW());
+INSERT INTO form_submissions (id, form_id, module_id, user_id, annual_year_id, status, is_editable, submitted_at, created_at, updated_at) VALUES
+(1, 1, 1, 2, 3, 'submitted', 0, NOW(), NOW(), NOW());
 
 INSERT INTO form_submission_values (submission_id, field_id, field_value) VALUES
 (1, 3, '<p>The academic year 2024–2025 witnessed remarkable growth across interdisciplinary computing and clean technologies. Departmental research funding reached all-time milestones with 12 international collaborations.</p>'),

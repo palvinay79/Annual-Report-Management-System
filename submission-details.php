@@ -25,6 +25,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     $action = trim($_POST['action']);
     $now = date('Y-m-d H:i:s');
     if ($action === 'reopen_submission') {
+        $stmtChkYr = $db->prepare("
+            SELECT ay.is_current, ay.year_label
+            FROM form_submissions s
+            LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
+            WHERE s.id = :id LIMIT 1
+        ");
+        $stmtChkYr->execute([':id' => $submissionId]);
+        $yrRow = $stmtChkYr->fetch();
+        if ($yrRow && $yrRow['is_current'] !== null && (int)$yrRow['is_current'] !== 1) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous annual year reports (' . $yrRow['year_label'] . ') are permanently read-only and cannot be reopened.'));
+        }
         $db->prepare("UPDATE form_submissions SET status = 'reopened', is_editable = 1, updated_at = :uat WHERE id = :id")
            ->execute([':uat' => $now, ':id' => $submissionId]);
         redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission reopened. The user can now edit and re-submit their response.'));
@@ -45,8 +56,10 @@ $fields = $bundle['fields'];
 $values = $bundle['values'];
 $files  = $bundle['files'];
 
-$subCode = format_submission_code((int)$sub['id']);
-$stMeta  = get_submission_status_meta($sub['status']);
+$subCode        = format_submission_code((int)$sub['id']);
+$stMeta         = get_submission_status_meta($sub['status']);
+$subYearLabel   = $sub['annual_year_label'] ?? null;
+$subIsCurYear   = !isset($sub['annual_year_is_current']) || $sub['annual_year_is_current'] === null || ((int)$sub['annual_year_is_current'] === 1);
 
 include __DIR__ . '/includes/header.php';
 ?>
@@ -55,12 +68,17 @@ include __DIR__ . '/includes/header.php';
     <!-- Top Header -->
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4 pb-3 border-bottom">
         <div>
-            <div class="d-flex align-items-center gap-2 mb-1">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                 <a href="<?= base_url('module-submissions.php?module_id=' . $sub['module_id']) ?>" class="text-decoration-none text-secondary fs-8 fw-semibold">
                     &larr; Back to <?= htmlspecialchars($sub['module_name']) ?> Submissions
                 </a>
                 <span class="text-muted fs-8">/</span>
                 <span class="badge bg-light text-primary border font-monospace"><?= $subCode ?></span>
+                <?php if ($subYearLabel): ?>
+                    <span class="badge <?= $subIsCurYear ? 'bg-primary text-white' : 'bg-secondary text-white' ?>">
+                        <i class="bi bi-calendar-event me-1"></i><?= htmlspecialchars($subYearLabel) ?><?= $subIsCurYear ? ' (Current)' : ' (Archived)' ?>
+                    </span>
+                <?php endif; ?>
                 <span class="badge <?= $stMeta['badge'] ?>">
                     <i class="bi <?= $stMeta['icon'] ?> me-1"></i><?= $stMeta['label'] ?>
                 </span>
@@ -73,22 +91,28 @@ include __DIR__ . '/includes/header.php';
             </p>
         </div>
 
-        <div class="d-flex flex-wrap gap-2">
-            <!-- Reopen / Lock Toggle -->
-            <form action="<?= base_url('submission-details.php?id=' . $submissionId) ?>" method="POST" class="d-inline">
-                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-                <?php if ((int)$sub['is_editable'] === 0): ?>
-                    <input type="hidden" name="action" value="reopen_submission">
-                    <button type="submit" class="btn btn-warning btn-sm fw-semibold" onclick="return confirm('Reopen this submission so the user can edit their responses?');">
-                        <i class="bi bi-unlock-fill me-1"></i> Reopen for Editing
-                    </button>
-                <?php else: ?>
-                    <input type="hidden" name="action" value="lock_submission">
-                    <button type="submit" class="btn btn-outline-secondary btn-sm fw-semibold" onclick="return confirm('Lock this submission as final?');">
-                        <i class="bi bi-lock-fill me-1"></i> Lock Submission
-                    </button>
-                <?php endif; ?>
-            </form>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <!-- Reopen / Lock Toggle (Current Annual Year only) -->
+            <?php if (!$subIsCurYear): ?>
+                <span class="badge bg-secondary-subtle text-secondary border p-2">
+                    <i class="bi bi-archive-fill me-1"></i>Previous Year &mdash; Read-Only
+                </span>
+            <?php else: ?>
+                <form action="<?= base_url('submission-details.php?id=' . $submissionId) ?>" method="POST" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                    <?php if ((int)$sub['is_editable'] === 0): ?>
+                        <input type="hidden" name="action" value="reopen_submission">
+                        <button type="submit" class="btn btn-warning btn-sm fw-semibold" onclick="return confirm('Reopen this submission so the user can edit their responses?');">
+                            <i class="bi bi-unlock-fill me-1"></i> Reopen for Editing
+                        </button>
+                    <?php else: ?>
+                        <input type="hidden" name="action" value="lock_submission">
+                        <button type="submit" class="btn btn-outline-secondary btn-sm fw-semibold" onclick="return confirm('Lock this submission as final?');">
+                            <i class="bi bi-lock-fill me-1"></i> Lock Submission
+                        </button>
+                    <?php endif; ?>
+                </form>
+            <?php endif; ?>
 
             <a href="<?= base_url('export-docx.php?submission_id=' . $submissionId) ?>" class="btn btn-success btn-sm fw-semibold shadow-sm">
                 <i class="bi bi-file-earmark-word-fill me-1"></i> Export DOCX
@@ -103,6 +127,13 @@ include __DIR__ . '/includes/header.php';
         </div>
     <?php endif; ?>
 
+    <?php if (isset($_GET['error'])): ?>
+        <div class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i><?= htmlspecialchars($_GET['error']) ?>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    <?php endif; ?>
+
     <!-- Metadata Summary Card -->
     <div class="card border-0 shadow-sm rounded-3 mb-4">
         <div class="card-body p-4">
@@ -113,19 +144,34 @@ include __DIR__ . '/includes/header.php';
                     <div class="text-muted small"><?= htmlspecialchars($sub['user_designation'] ?? 'Staff Member') ?></div>
                 </div>
                 <div class="col-sm-6 col-lg-3">
-                    <div class="text-muted fs-8 text-uppercase fw-semibold">User Email</div>
-                    <div class="mt-1"><code><?= htmlspecialchars($sub['user_email']) ?></code></div>
+                    <div class="text-muted fs-8 text-uppercase fw-semibold">Annual Reporting Year</div>
+                    <div class="fw-bold text-primary mt-1">
+                        <?= $subYearLabel ? htmlspecialchars($subYearLabel) : '&mdash;' ?>
+                    </div>
+                    <div class="text-muted fs-9">
+                        <?= $subIsCurYear ? '<span class="text-success fw-semibold">Current Active Year</span>' : '<span class="text-secondary">Previous Year (Read-Only)</span>' ?>
+                    </div>
                 </div>
                 <div class="col-sm-6 col-lg-3">
-                    <div class="text-muted fs-8 text-uppercase fw-semibold">Submission Date</div>
-                    <div class="fw-semibold text-dark mt-1">
-                        <?= !empty($sub['submitted_at']) ? format_datetime($sub['submitted_at']) : '<span class="text-muted fst-italic">Not finalized yet</span>' ?>
+                    <div class="text-muted fs-8 text-uppercase fw-semibold">User Email &amp; Submitted</div>
+                    <div class="mt-1"><code><?= htmlspecialchars($sub['user_email']) ?></code></div>
+                    <div class="text-muted fs-9 mt-1">
+                        <?= !empty($sub['submitted_at']) ? format_datetime($sub['submitted_at']) : '<span class="fst-italic">Not finalized yet</span>' ?>
                     </div>
                 </div>
                 <div class="col-sm-6 col-lg-3">
                     <div class="text-muted fs-8 text-uppercase fw-semibold">Last Updated</div>
                     <div class="fw-semibold text-dark mt-1"><?= format_datetime($sub['updated_at']) ?></div>
-                    <div class="text-muted fs-9">User Editing: <?= ((int)$sub['is_editable'] === 1) ? '<span class="text-success fw-semibold">Enabled</span>' : '<span class="text-secondary">Locked</span>' ?></div>
+                    <div class="text-muted fs-9">
+                        User Editing:
+                        <?php if (!$subIsCurYear): ?>
+                            <span class="text-secondary fw-semibold">Locked (Previous Year)</span>
+                        <?php elseif ((int)$sub['is_editable'] === 1): ?>
+                            <span class="text-success fw-semibold">Enabled</span>
+                        <?php else: ?>
+                            <span class="text-secondary">Locked</span>
+                        <?php endif; ?>
+                    </div>
                 </div>
             </div>
         </div>

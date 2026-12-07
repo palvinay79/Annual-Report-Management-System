@@ -86,10 +86,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Filters
-$search    = trim($_GET['q'] ?? '');
+// Annual Years & Filters
+$allYears        = get_all_annual_years(false);
+$currentYear     = get_current_annual_year();
+$selectedYearId  = !empty($_GET['year_id']) ? (int)$_GET['year_id'] : ($currentYear ? (int)$currentYear['id'] : 0);
+$selectedYearObj = $selectedYearId > 0 ? get_annual_year_by_id($selectedYearId) : $currentYear;
+if (!$selectedYearObj && $currentYear) {
+    $selectedYearObj = $currentYear;
+    $selectedYearId  = (int)$currentYear['id'];
+}
+
+$search     = trim($_GET['q'] ?? '');
 $deptFilter = !empty($_GET['department_id']) ? (int)$_GET['department_id'] : 0;
-$subFilter = trim($_GET['sub_status'] ?? '');
+$subFilter  = trim($_GET['sub_status'] ?? '');
 if (!in_array($subFilter, ['', 'submitted', 'draft', 'reopened', 'not_started'], true)) {
     $subFilter = '';
 }
@@ -111,7 +120,7 @@ $stmtAssignedDepts = $db->prepare("
 $stmtAssignedDepts->execute([':mid' => $moduleId]);
 $assignedDepts = $stmtAssignedDepts->fetchAll();
 
-// Fetch all users belonging to departments assigned to this module
+// Fetch all users belonging to departments assigned to this module (scoped to selected Annual Year)
 $stmtAssignedUsers = $db->prepare("
     SELECT u.id AS user_id,
            u.full_name,
@@ -134,11 +143,11 @@ $stmtAssignedUsers = $db->prepare("
     JOIN departments d ON d.id = dma.department_id AND d.is_active = 1
     JOIN users u ON u.department_id = d.id
     LEFT JOIN users ab ON ab.id = dma.assigned_by
-    LEFT JOIN form_submissions fs ON fs.module_id = dma.module_id AND fs.user_id = u.id
+    LEFT JOIN form_submissions fs ON fs.module_id = dma.module_id AND fs.user_id = u.id AND fs.annual_year_id = :yid
     WHERE dma.module_id = :mid
     ORDER BY d.name ASC, u.full_name ASC
 ");
-$stmtAssignedUsers->execute([':mid' => $moduleId]);
+$stmtAssignedUsers->execute([':mid' => $moduleId, ':yid' => $selectedYearId]);
 $allAssignedUsers = $stmtAssignedUsers->fetchAll();
 
 // Compute summary counts
@@ -385,10 +394,21 @@ include __DIR__ . '/includes/header.php';
                     </select>
                 </div>
 
-                <div class="col-md-3">
-                    <label class="form-label fs-8 fw-semibold text-muted mb-1">Filter by Department</label>
+                <div class="col-md-2">
+                    <label class="form-label fs-8 fw-semibold text-muted mb-1">Annual Year</label>
+                    <select class="form-select form-select-sm" name="year_id" onchange="this.form.submit()">
+                        <?php foreach ($allYears as $yr): ?>
+                            <option value="<?= (int)$yr['id'] ?>" <?= $selectedYearId === (int)$yr['id'] ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($yr['year_label']) ?><?= ((int)$yr['is_current'] === 1) ? ' (Current)' : '' ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label class="form-label fs-8 fw-semibold text-muted mb-1">Department</label>
                     <select class="form-select form-select-sm" name="department_id">
-                        <option value="0">All Assigned Departments</option>
+                        <option value="0">All Assigned</option>
                         <?php foreach ($assignedDepts as $ad): ?>
                             <option value="<?= (int)$ad['department_id'] ?>" <?= $deptFilter === (int)$ad['department_id'] ? 'selected' : '' ?>>
                                 <?= htmlspecialchars($ad['dept_name']) ?>
@@ -397,13 +417,13 @@ include __DIR__ . '/includes/header.php';
                     </select>
                 </div>
 
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <label class="form-label fs-8 fw-semibold text-muted mb-1">Search User</label>
-                    <input type="text" class="form-control form-control-sm" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Name, email, department...">
+                    <input type="text" class="form-control form-control-sm" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Name, email...">
                 </div>
 
                 <div class="col-md-2">
-                    <label class="form-label fs-8 fw-semibold text-muted mb-1">Submission Status</label>
+                    <label class="form-label fs-8 fw-semibold text-muted mb-1">Status</label>
                     <select class="form-select form-select-sm" name="sub_status">
                         <option value="">All Statuses</option>
                         <option value="submitted" <?= $subFilter === 'submitted' ? 'selected' : '' ?>>Submitted</option>
@@ -418,7 +438,7 @@ include __DIR__ . '/includes/header.php';
                         <i class="bi bi-funnel-fill"></i>
                     </button>
                     <?php if ($search !== '' || $subFilter !== '' || $deptFilter > 0): ?>
-                        <a href="<?= base_url('module-users.php?module_id=' . $moduleId) ?>" class="btn btn-sm btn-outline-secondary" title="Reset">
+                        <a href="<?= base_url('module-users.php?module_id=' . $moduleId . ($selectedYearId ? '&year_id=' . $selectedYearId : '')) ?>" class="btn btn-sm btn-outline-secondary" title="Reset">
                             <i class="bi bi-x-lg"></i>
                         </a>
                     <?php endif; ?>
@@ -434,7 +454,10 @@ include __DIR__ . '/includes/header.php';
                 <i class="bi bi-people-fill text-primary me-2"></i>Users with Access to <?= htmlspecialchars($module['name']) ?>
                 <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 ms-2"><?= count($filteredUsers) ?></span>
             </h6>
-            <span class="text-muted fs-8">Access is inherited from assigned Departments</span>
+            <span class="text-muted fs-8">
+                Showing status for Annual Year:
+                <strong class="text-primary"><?= htmlspecialchars($selectedYearObj['year_label'] ?? 'All') ?></strong>
+            </span>
         </div>
 
         <div class="table-responsive">

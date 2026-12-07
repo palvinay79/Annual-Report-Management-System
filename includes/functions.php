@@ -87,6 +87,42 @@ function user_can_access_module(PDO $db, int $userId, int $moduleId): bool {
 }
 
 /**
+ * Returns all Annual Reporting Years ordered with Current first, then newest label first.
+ */
+function get_all_annual_years(bool $activeOnly = false): array {
+    $db = getDb();
+    if (!$db) return [];
+    $whereSql = $activeOnly ? 'WHERE is_active = 1' : '';
+    return $db->query("SELECT * FROM annual_years {$whereSql} ORDER BY is_current DESC, year_label DESC")->fetchAll();
+}
+
+/**
+ * Returns the single currently active Annual Reporting Year (is_current = 1).
+ */
+function get_current_annual_year(): ?array {
+    $db = getDb();
+    if (!$db) return null;
+    $row = $db->query("SELECT * FROM annual_years WHERE is_current = 1 ORDER BY id DESC LIMIT 1")->fetch();
+    if (!$row) {
+        $row = $db->query("SELECT * FROM annual_years WHERE is_active = 1 ORDER BY year_label DESC LIMIT 1")->fetch();
+    }
+    return $row ?: null;
+}
+
+/**
+ * Fetches a single Annual Reporting Year by ID.
+ */
+function get_annual_year_by_id(int $yearId): ?array {
+    if ($yearId <= 0) return null;
+    $db = getDb();
+    if (!$db) return null;
+    $stmt = $db->prepare("SELECT * FROM annual_years WHERE id = :id LIMIT 1");
+    $stmt->execute([':id' => $yearId]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
+/**
  * Summary statistics for JDR Admin dashboard.
  */
 function get_admin_stats(): array {
@@ -99,15 +135,24 @@ function get_admin_stats(): array {
     $totalAssignments = (int)$db->query("SELECT COUNT(*) FROM department_module_assignments")->fetchColumn();
     $totalSubmissions = (int)$db->query("SELECT COUNT(*) FROM form_submissions")->fetchColumn();
     $publishedForms   = (int)$db->query("SELECT COUNT(*) FROM forms WHERE status = 'published'")->fetchColumn();
+    $currentYear      = get_current_annual_year();
+    $currentYearSubs  = 0;
+    if ($currentYear) {
+        $stmtCys = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid");
+        $stmtCys->execute([':yid' => (int)$currentYear['id']]);
+        $currentYearSubs = (int)$stmtCys->fetchColumn();
+    }
 
     return [
-        'total_users'       => $totalUsers,
-        'active_users'      => $activeUsers,
-        'pending_users'     => $pendingUsers,
-        'total_departments' => $totalDepartments,
-        'total_modules'     => $totalModules,
-        'total_assignments' => $totalAssignments,
-        'total_submissions' => $totalSubmissions,
-        'published_forms'   => $publishedForms,
+        'total_users'              => $totalUsers,
+        'active_users'             => $activeUsers,
+        'pending_users'            => $pendingUsers,
+        'total_departments'        => $totalDepartments,
+        'total_modules'            => $totalModules,
+        'total_assignments'        => $totalAssignments,
+        'total_submissions'        => $totalSubmissions,
+        'published_forms'          => $publishedForms,
+        'current_year'             => $currentYear,
+        'current_year_submissions' => $currentYearSubs,
     ];
 }
