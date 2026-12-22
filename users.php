@@ -13,6 +13,10 @@ $filter = $_GET['filter'] ?? 'all';
 if (!in_array($filter, ['all', 'pending', 'approved', 'inactive'], true)) {
     $filter = 'all';
 }
+$roleFilter = strtoupper(trim($_GET['role'] ?? ''));
+if (!in_array($roleFilter, ['', ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+    $roleFilter = '';
+}
 $search = trim($_GET['q'] ?? '');
 
 // Handle POST Actions (CSRF-Protected)
@@ -89,9 +93,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $designation  = trim($_POST['designation'] ?? '');
         $departmentId = !empty($_POST['department_id']) ? (int)$_POST['department_id'] : null;
         $phone        = trim($_POST['phone'] ?? '');
-        $role         = trim($_POST['role'] ?? ROLE_USER);
-        if (!in_array($role, [ROLE_JDR, ROLE_USER], true)) {
-            $role = ROLE_USER;
+        $role         = strtoupper(trim($_POST['role'] ?? ROLE_NODAL));
+        if (!in_array($role, [ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+            $role = ROLE_NODAL;
         }
 
         if ($fullName === '' || $email === '' || $password === '') {
@@ -102,8 +106,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $deptObj = $departmentId ? get_department_by_id($departmentId) : null;
-        if ($role === ROLE_USER && !$deptObj) {
-            redirect('users.php?error=' . urlencode('Please select a Department for standard users.'));
+        if (in_array($role, [ROLE_HOD, ROLE_NODAL], true) && !$deptObj) {
+            redirect('users.php?error=' . urlencode('Please select a Department for Nodal Officers and Heads of Department (HOD).'));
         }
 
         try {
@@ -155,6 +159,15 @@ if ($filter === 'pending') {
     $where[] = "u.approval_status = 'approved' AND u.is_active = 1";
 } elseif ($filter === 'inactive') {
     $where[] = "(u.approval_status = 'rejected' OR (u.approval_status = 'approved' AND u.is_active = 0))";
+}
+
+if ($roleFilter !== '') {
+    if ($roleFilter === ROLE_NODAL) {
+        $where[] = "(u.role = 'NODAL_OFFICER' OR u.role = 'USER')";
+    } else {
+        $where[] = "u.role = :rfilter";
+        $params[':rfilter'] = $roleFilter;
+    }
 }
 
 if ($search !== '') {
@@ -256,13 +269,19 @@ include __DIR__ . '/includes/header.php';
                     </a>
                 </div>
 
-                <!-- Search Box -->
-                <form action="<?= base_url('users.php') ?>" method="GET" class="d-flex gap-2">
+                <!-- Search & Role Filter Box -->
+                <form action="<?= base_url('users.php') ?>" method="GET" class="d-flex flex-wrap gap-2">
                     <input type="hidden" name="filter" value="<?= htmlspecialchars($filter) ?>">
-                    <div class="input-group input-group-sm" style="min-width: 240px;">
+                    <select class="form-select form-select-sm" name="role" style="width: auto;" onchange="this.form.submit()">
+                        <option value="" <?= $roleFilter === '' ? 'selected' : '' ?>>All Roles</option>
+                        <option value="NODAL_OFFICER" <?= $roleFilter === ROLE_NODAL ? 'selected' : '' ?>>Nodal Officers</option>
+                        <option value="HOD" <?= $roleFilter === ROLE_HOD ? 'selected' : '' ?>>HODs</option>
+                        <option value="JDR" <?= $roleFilter === ROLE_JDR ? 'selected' : '' ?>>JDR Admins</option>
+                    </select>
+                    <div class="input-group input-group-sm" style="min-width: 220px; width: auto;">
                         <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
                         <input type="text" class="form-control border-start-0" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Search name, email, dept...">
-                        <?php if ($search !== ''): ?>
+                        <?php if ($search !== '' || $roleFilter !== ''): ?>
                             <a href="<?= base_url('users.php?filter=' . urlencode($filter)) ?>" class="btn btn-outline-secondary" title="Clear"><i class="bi bi-x"></i></a>
                         <?php endif; ?>
                     </div>
@@ -308,8 +327,10 @@ include __DIR__ . '/includes/header.php';
                                     </div>
                                     <?php if ($u['role'] === ROLE_JDR): ?>
                                         <span class="badge bg-danger"><i class="bi bi-shield-fill me-1"></i>JDR Admin</span>
+                                    <?php elseif ($u['role'] === ROLE_HOD): ?>
+                                        <span class="badge bg-info-subtle text-info-emphasis border border-info border-opacity-25"><i class="bi bi-person-badge-fill me-1"></i>HOD</span>
                                     <?php else: ?>
-                                        <span class="badge bg-secondary">User / Staff</span>
+                                        <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
                                     <?php endif; ?>
                                 </td>
                                 <td>
@@ -441,8 +462,8 @@ include __DIR__ . '/includes/header.php';
                         <input type="text" class="form-control" name="designation" placeholder="e.g. Assistant Professor">
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Department <span class="text-danger">*</span></label>
-                        <select class="form-select" name="department_id" required>
+                        <label class="form-label fw-semibold">Department <span class="text-danger" id="add-user-dept-req">*</span></label>
+                        <select class="form-select" name="department_id" id="add-user-dept" required>
                             <option value="">-- Select Department --</option>
                             <?php foreach ($activeDepts as $d): ?>
                                 <option value="<?= (int)$d['id'] ?>">
@@ -457,8 +478,9 @@ include __DIR__ . '/includes/header.php';
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-semibold">Account Role</label>
-                        <select class="form-select" name="role">
-                            <option value="USER" selected>Standard User (Assigned Modules Only)</option>
+                        <select class="form-select" name="role" id="add-user-role">
+                            <option value="NODAL_OFFICER" selected>Nodal Officer (Fills &amp; Submits Dept Modules)</option>
+                            <option value="HOD">HOD (Head of Department — Reviews &amp; Forwards)</option>
                             <option value="JDR">JDR (Administrator)</option>
                         </select>
                     </div>
@@ -475,5 +497,22 @@ include __DIR__ . '/includes/header.php';
         </form>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const roleSel = document.getElementById('add-user-role');
+    const deptSel = document.getElementById('add-user-dept');
+    const deptReq = document.getElementById('add-user-dept-req');
+    if (roleSel && deptSel && deptReq) {
+        const syncDeptReq = () => {
+            const needDept = roleSel.value !== 'JDR';
+            deptSel.required = needDept;
+            deptReq.style.display = needDept ? 'inline' : 'none';
+        };
+        roleSel.addEventListener('change', syncDeptReq);
+        syncDeptReq();
+    }
+});
+</script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

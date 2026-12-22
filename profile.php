@@ -199,11 +199,13 @@ include __DIR__ . '/includes/header.php';
                         <?= htmlspecialchars($initials) ?>
                     </div>
                     <h5 class="fw-bold mb-1"><?= htmlspecialchars($profile['full_name'] ?? '') ?></h5>
-                    <p class="text-white-50 small mb-2"><?= htmlspecialchars($profile['designation'] ?: ($isAdmin ? 'JDR Administrator' : 'Institutional Staff')) ?></p>
+                    <p class="text-white-50 small mb-2"><?= htmlspecialchars($profile['designation'] ?: get_role_label($profile['role'] ?? ROLE_NODAL)) ?></p>
                     <?php if ($isAdmin): ?>
                         <span class="badge bg-danger bg-opacity-75 text-white"><i class="bi bi-shield-fill me-1"></i>JDR Administrator</span>
+                    <?php elseif (($profile['role'] ?? '') === ROLE_HOD): ?>
+                        <span class="badge bg-info bg-opacity-75 text-white"><i class="bi bi-person-badge-fill me-1"></i>Head of Department (HOD)</span>
                     <?php else: ?>
-                        <span class="badge bg-primary bg-opacity-75 text-white"><i class="bi bi-person-fill me-1"></i>Standard User</span>
+                        <span class="badge bg-primary bg-opacity-75 text-white"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
                     <?php endif; ?>
                 </div>
 

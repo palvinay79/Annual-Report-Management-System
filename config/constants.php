@@ -9,13 +9,17 @@ define('APP_SHORT_NAME', 'ARMS');
 define('APP_VERSION', '3.0.0');
 
 // System Roles
-define('ROLE_JDR', 'JDR');   // Administrator
-define('ROLE_USER', 'USER'); // Standard User / Staff
+define('ROLE_JDR', 'JDR');                     // Administrator
+define('ROLE_HOD', 'HOD');                     // Head of Department (Reviews & forwards to JDR)
+define('ROLE_NODAL', 'NODAL_OFFICER');         // Nodal Officer (Fills & submits department modules)
+define('ROLE_USER', 'USER');                   // Legacy alias for Nodal Officer
 
 // Role Labels
 const ROLE_NAMES = [
-    ROLE_JDR => 'JDR (Administrator)',
-    ROLE_USER => 'Staff / Faculty Member'
+    ROLE_JDR   => 'JDR (Administrator)',
+    ROLE_HOD   => 'HOD (Head of Department)',
+    ROLE_NODAL => 'Nodal Officer',
+    ROLE_USER  => 'Nodal Officer',
 ];
 
 // Path constants

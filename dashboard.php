@@ -12,11 +12,15 @@ require_login();
 
 $user = get_current_user_data();
 $isAdmin = is_admin();
+$isHod = is_hod();
 $db = getDb();
 
 $currentYear   = get_current_annual_year();
 $currentYearId = $currentYear ? (int)$currentYear['id'] : 0;
 $previousReports = [];
+$hodPendingQueue = [];
+$hodStats = ['pending' => 0, 'returned' => 0, 'forwarded' => 0, 'nodal_count' => 0];
+$hodDeptModules = [];
 
 if ($isAdmin) {
     $stats = get_admin_stats();
@@ -50,6 +54,76 @@ if ($isAdmin) {
     ");
     $stmtMods->execute([':cur_yid' => $currentYearId]);
     $allModules = $stmtMods->fetchAll();
+} elseif ($isHod) {
+    $hodDeptId = (int)($user['department_id'] ?? 0);
+    if ($hodDeptId > 0) {
+        $stmtNodalCnt = $db->prepare("SELECT COUNT(*) FROM users WHERE department_id = :did AND role IN ('NODAL_OFFICER', 'USER') AND approval_status = 'approved' AND is_active = 1");
+        $stmtNodalCnt->execute([':did' => $hodDeptId]);
+        $hodStats['nodal_count'] = (int)$stmtNodalCnt->fetchColumn();
+
+        $stmtHStats = $db->prepare("
+            SELECT s.status, COUNT(*) AS cnt
+            FROM form_submissions s
+            JOIN users u ON u.id = s.user_id
+            WHERE u.department_id = :did AND s.annual_year_id = :yid
+            GROUP BY s.status
+        ");
+        $stmtHStats->execute([':did' => $hodDeptId, ':yid' => $currentYearId]);
+        foreach ($stmtHStats->fetchAll() as $hr) {
+            if ($hr['status'] === 'pending_hod' || $hr['status'] === 'submitted') {
+                $hodStats['pending'] += (int)$hr['cnt'];
+            } elseif ($hr['status'] === 'returned_by_hod') {
+                $hodStats['returned'] += (int)$hr['cnt'];
+            } elseif ($hr['status'] === 'forwarded_to_jdr') {
+                $hodStats['forwarded'] += (int)$hr['cnt'];
+            }
+        }
+
+        $stmtQueue = $db->prepare("
+            SELECT s.*,
+                   u.full_name AS user_name, u.email AS user_email,
+                   m.name AS module_name, m.code AS module_code,
+                   ay.year_label AS annual_year_label
+            FROM form_submissions s
+            JOIN users u ON u.id = s.user_id
+            JOIN modules m ON m.id = s.module_id
+            LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
+            WHERE u.department_id = :did AND s.annual_year_id = :yid
+            ORDER BY
+                CASE s.status WHEN 'pending_hod' THEN 0 WHEN 'submitted' THEN 1 WHEN 'returned_by_hod' THEN 2 WHEN 'forwarded_to_jdr' THEN 3 ELSE 4 END ASC,
+                s.updated_at DESC
+            LIMIT 10
+        ");
+        $stmtQueue->execute([':did' => $hodDeptId, ':yid' => $currentYearId]);
+        $hodPendingQueue = $stmtQueue->fetchAll();
+
+        $stmtDMods = $db->prepare("
+            SELECT m.*,
+                   f.status AS form_status,
+                   (SELECT COUNT(*) FROM form_submissions fs JOIN users u2 ON u2.id = fs.user_id WHERE fs.module_id = m.id AND u2.department_id = :did2 AND fs.annual_year_id = :yid2) AS dept_sub_count
+            FROM department_module_assignments dma
+            JOIN modules m ON m.id = dma.module_id AND m.is_active = 1
+            LEFT JOIN forms f ON f.module_id = m.id
+            WHERE dma.department_id = :did
+            ORDER BY m.name ASC
+        ");
+        $stmtDMods->execute([':did' => $hodDeptId, ':did2' => $hodDeptId, ':yid2' => $currentYearId]);
+        $hodDeptModules = $stmtDMods->fetchAll();
+
+        $stmtPrev = $db->prepare("
+            SELECT s.id AS submission_id, s.module_id, s.annual_year_id, s.status, s.submitted_at, s.updated_at,
+                   u.full_name AS user_name, m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
+                   ay.year_label AS annual_year_label
+            FROM form_submissions s
+            JOIN users u ON u.id = s.user_id
+            JOIN annual_years ay ON ay.id = s.annual_year_id
+            JOIN modules m ON m.id = s.module_id
+            WHERE u.department_id = :did AND ay.is_current = 0
+            ORDER BY ay.year_label DESC, m.name ASC
+        ");
+        $stmtPrev->execute([':did' => $hodDeptId]);
+        $previousReports = $stmtPrev->fetchAll();
+    }
 } else {
     $stmtMyMods = $db->prepare("
         SELECT m.*,
@@ -61,6 +135,8 @@ if ($isAdmin) {
                fs.id AS submission_id,
                fs.status AS submission_status,
                fs.is_editable AS submission_editable,
+               fs.hod_remarks AS hod_remarks,
+               fs.hod_reviewed_at AS hod_reviewed_at,
                fs.submitted_at AS submitted_at,
                fs.updated_at AS last_updated_at,
                (SELECT COUNT(*)
@@ -85,7 +161,7 @@ if ($isAdmin) {
     ]);
     $myModules = $stmtMyMods->fetchAll();
 
-    // Fetch user's Previous Annual Year reports (strictly read-only archive)
+    // Fetch user's Previous Calendar Year reports (strictly read-only archive)
     $stmtPrev = $db->prepare("
         SELECT s.id AS submission_id,
                s.module_id,
@@ -117,12 +193,14 @@ include __DIR__ . '/includes/header.php';
             <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                 <?php if ($isAdmin): ?>
                     <span class="badge bg-danger bg-opacity-75 text-white text-uppercase"><i class="bi bi-shield-fill me-1"></i>JDR Administrator</span>
+                <?php elseif ($isHod): ?>
+                    <span class="badge bg-info bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-badge-fill me-1"></i>Head of Department (HOD)</span>
                 <?php else: ?>
-                    <span class="badge bg-primary bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-fill me-1"></i>Staff Member</span>
+                    <span class="badge bg-primary bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
                 <?php endif; ?>
                 <?php if ($currentYear): ?>
                     <span class="badge bg-success text-white">
-                        <i class="bi bi-calendar2-check-fill me-1"></i>Active Annual Year: <?= htmlspecialchars($currentYear['year_label']) ?>
+                        <i class="bi bi-calendar2-check-fill me-1"></i>Report Year: <?= htmlspecialchars($currentYear['year_label']) ?>
                     </span>
                 <?php endif; ?>
                 <span class="text-white-50 fs-8"><?= date('l, F j, Y') ?></span>
@@ -132,9 +210,14 @@ include __DIR__ . '/includes/header.php';
             </h2>
             <p class="text-white-50 mb-0 small">
                 <?php if ($isAdmin): ?>
-                    Manage users, departments, annual reporting years, dynamic module forms, submissions, and DOCX reports.
+                    Approve Nodal Officers &amp; HODs, configure calendar years, manage department modules, and inspect forwarded reports.
+                <?php elseif ($isHod): ?>
+                    Review department submissions from Nodal Officers, return for revision with remarks, or approve &amp; forward to JDR.
+                    <?php if (!empty($user['department'])): ?>
+                        &bull; <span class="text-white fw-semibold"><?= htmlspecialchars($user['department']) ?></span>
+                    <?php endif; ?>
                 <?php else: ?>
-                    <?= htmlspecialchars($user['designation'] ?: 'Institutional Staff') ?>
+                    <?= htmlspecialchars($user['designation'] ?: 'Nodal Officer') ?>
                     <?php if (!empty($user['department'])): ?>
                         &bull; <span class="text-white fw-semibold"><?= htmlspecialchars($user['department']) ?></span>
                     <?php endif; ?>
@@ -145,7 +228,7 @@ include __DIR__ . '/includes/header.php';
         <?php if ($isAdmin): ?>
             <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
                 <a href="<?= base_url('annual-years.php') ?>" class="btn btn-outline-light btn-sm fw-semibold">
-                    <i class="bi bi-calendar-range-fill me-1"></i> Annual Years
+                    <i class="bi bi-calendar-range-fill me-1"></i> Calendar Years
                 </a>
                 <a href="<?= base_url('departments.php') ?>" class="btn btn-outline-light btn-sm fw-semibold">
                     <i class="bi bi-buildings-fill me-1"></i> Departments
@@ -155,6 +238,18 @@ include __DIR__ . '/includes/header.php';
                 </a>
                 <a href="<?= base_url('assignments.php') ?>" class="btn btn-primary btn-sm fw-semibold shadow-sm">
                     <i class="bi bi-building-check me-1"></i> Assign to Depts
+                </a>
+            </div>
+        <?php elseif ($isHod): ?>
+            <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
+                <a href="<?= base_url('hod-reviews.php') ?>" class="btn btn-warning btn-sm fw-semibold">
+                    <i class="bi bi-clipboard2-check-fill me-1"></i> Review Queue (<?= $hodStats['pending'] ?>)
+                </a>
+                <a href="<?= base_url('hod-reviews.php?view=previous') ?>" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-archive-fill me-1"></i> Previous Reports
+                </a>
+                <a href="<?= base_url('profile.php') ?>" class="btn btn-light btn-sm fw-semibold">
+                    <i class="bi bi-person-circle me-1 text-primary"></i> My Profile
                 </a>
             </div>
         <?php else: ?>
@@ -272,7 +367,10 @@ include __DIR__ . '/includes/header.php';
                             <div class="fs-3 fw-bold text-dark mt-1"><?= (int)($stats['current_year_submissions'] ?? $stats['total_submissions']) ?></div>
                             <div class="text-muted fs-8 mt-1">
                                 <i class="bi bi-calendar2-check text-info me-1"></i><?= $currentYear ? htmlspecialchars($currentYear['year_label']) : 'Current Year' ?>
-                                &bull; <?= (int)$stats['total_submissions'] ?> all-time
+                                &bull; <span class="text-success fw-semibold"><?= (int)($stats['forwarded_jdr_count'] ?? 0) ?> forwarded</span>
+                                <?php if ((int)($stats['pending_hod_count'] ?? 0) > 0): ?>
+                                    &bull; <span class="text-warning-emphasis fw-semibold"><?= (int)$stats['pending_hod_count'] ?> w/ HOD</span>
+                                <?php endif; ?>
                             </div>
                         </div>
                         <div class="stat-icon bg-info bg-opacity-10 text-info">
@@ -283,8 +381,8 @@ include __DIR__ . '/includes/header.php';
                         <a href="<?= base_url('module-submissions.php') ?>" class="text-decoration-none small text-info-emphasis fw-semibold">
                             View Submissions &rarr;
                         </a>
-                        <a href="<?= base_url('annual-years.php') ?>" class="text-decoration-none small text-secondary fw-semibold">
-                            Years &rarr;
+                        <a href="<?= base_url('hod-reviews.php') ?>" class="text-decoration-none small text-secondary fw-semibold">
+                            HOD Queue &rarr;
                         </a>
                     </div>
                 </div>
@@ -418,8 +516,191 @@ include __DIR__ . '/includes/header.php';
             </div>
         </div>
 
+    <?php elseif ($isHod): ?>
+        <!-- ================= HOD (HEAD OF DEPARTMENT) VIEW ================= -->
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Pending My Review</div>
+                            <div class="fs-3 fw-bold text-warning-emphasis mt-1"><?= $hodStats['pending'] ?></div>
+                        </div>
+                        <div class="stat-icon bg-warning bg-opacity-10 text-warning">
+                            <i class="bi bi-hourglass-split"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Returned for Revision</div>
+                            <div class="fs-3 fw-bold text-danger mt-1"><?= $hodStats['returned'] ?></div>
+                        </div>
+                        <div class="stat-icon bg-danger bg-opacity-10 text-danger">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Forwarded to JDR</div>
+                            <div class="fs-3 fw-bold text-success mt-1"><?= $hodStats['forwarded'] ?></div>
+                        </div>
+                        <div class="stat-icon bg-success bg-opacity-10 text-success">
+                            <i class="bi bi-check2-all"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Dept Nodal Officers</div>
+                            <div class="fs-3 fw-bold text-primary mt-1"><?= $hodStats['nodal_count'] ?></div>
+                        </div>
+                        <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+                            <i class="bi bi-people-fill"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-4 mb-4">
+            <div class="col-lg-8">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold mb-0 text-dark">
+                            <i class="bi bi-clipboard2-check-fill text-primary me-2"></i>Department Submissions (<?= $currentYear ? htmlspecialchars($currentYear['year_label']) : 'Current' ?>)
+                        </h6>
+                        <a href="<?= base_url('hod-reviews.php') ?>" class="btn btn-sm btn-outline-primary">Open Full Queue</a>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-arms align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Nodal Officer</th>
+                                    <th>Module</th>
+                                    <th>Status</th>
+                                    <th class="text-end">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (empty($hodPendingQueue)): ?>
+                                    <tr>
+                                        <td colspan="4" class="text-center py-4 text-muted small">
+                                            No submissions have been sent by Nodal Officers in your department for this calendar year yet.
+                                        </td>
+                                    </tr>
+                                <?php else: ?>
+                                    <?php foreach ($hodPendingQueue as $hq): ?>
+                                        <?php
+                                            $hqMeta = get_submission_status_meta($hq['status']);
+                                            $needsAct = in_array($hq['status'], ['pending_hod', 'submitted'], true);
+                                        ?>
+                                        <tr>
+                                            <td>
+                                                <div class="fw-bold text-dark"><?= htmlspecialchars($hq['user_name']) ?></div>
+                                                <div class="text-muted fs-9"><?= htmlspecialchars($hq['user_email']) ?></div>
+                                            </td>
+                                            <td>
+                                                <div class="fw-semibold text-dark small"><?= htmlspecialchars($hq['module_name']) ?></div>
+                                            </td>
+                                            <td>
+                                                <span class="badge <?= $hqMeta['badge'] ?>">
+                                                    <i class="bi <?= $hqMeta['icon'] ?> me-1"></i><?= $hqMeta['label'] ?>
+                                                </span>
+                                            </td>
+                                            <td class="text-end">
+                                                <a href="<?= base_url('submission-details.php?id=' . (int)$hq['id']) ?>" class="btn btn-sm <?= $needsAct ? 'btn-primary fw-semibold' : 'btn-outline-secondary' ?>">
+                                                    <?= $needsAct ? 'Review' : 'View' ?>
+                                                </a>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-4">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-header bg-white py-3">
+                        <h6 class="fw-bold mb-0 text-dark">
+                            <i class="bi bi-boxes text-primary me-2"></i>Assigned Dept Modules
+                        </h6>
+                    </div>
+                    <div class="list-group list-group-flush">
+                        <?php if (empty($hodDeptModules)): ?>
+                            <div class="list-group-item text-muted small py-4 text-center">No modules assigned to your department yet.</div>
+                        <?php else: ?>
+                            <?php foreach ($hodDeptModules as $dm): ?>
+                                <a href="<?= base_url('hod-reviews.php?module_id=' . (int)$dm['id']) ?>" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-3">
+                                    <div>
+                                        <div class="fw-semibold text-dark small"><?= htmlspecialchars($dm['name']) ?></div>
+                                        <div class="text-muted fs-9 font-monospace"><?= htmlspecialchars($dm['code']) ?></div>
+                                    </div>
+                                    <span class="badge bg-light text-dark border"><?= (int)$dm['dept_sub_count'] ?> report(s)</span>
+                                </a>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Previous Year Archive for HOD -->
+        <div class="card border-0 shadow-sm rounded-3" id="previous-annual-reports">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-archive-fill text-secondary me-2"></i>Previous Year Department Reports (Read-Only)
+                </h6>
+                <span class="badge bg-light text-secondary border"><?= count($previousReports) ?> Archived</span>
+            </div>
+            <?php if (empty($previousReports)): ?>
+                <div class="card-body text-center py-4 text-muted small">No archived reports from previous calendar years yet.</div>
+            <?php else: ?>
+                <div class="table-responsive">
+                    <table class="table table-arms align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Year</th>
+                                <th>Nodal Officer</th>
+                                <th>Module</th>
+                                <th>Status</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($previousReports as $pr): ?>
+                                <?php $prMeta = get_submission_status_meta($pr['status']); ?>
+                                <tr>
+                                    <td><span class="badge bg-secondary text-white"><?= htmlspecialchars($pr['annual_year_label']) ?></span></td>
+                                    <td class="fw-semibold text-dark small"><?= htmlspecialchars($pr['user_name']) ?></td>
+                                    <td class="small"><?= htmlspecialchars($pr['module_name']) ?></td>
+                                    <td><span class="badge <?= $prMeta['badge'] ?>"><?= $prMeta['label'] ?></span></td>
+                                    <td class="text-end">
+                                        <a href="<?= base_url('submission-details.php?id=' . (int)$pr['submission_id']) ?>" class="btn btn-sm btn-outline-primary">View</a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </div>
+
     <?php else: ?>
-        <!-- ================= STANDARD USER VIEW ================= -->
+        <!-- ================= NODAL OFFICER VIEW ================= -->
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body p-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div>
@@ -483,9 +764,12 @@ include __DIR__ . '/includes/header.php';
                         if (!$isPublished) {
                             $btnLabel = 'Form Not Published Yet';
                             $btnClass = 'btn-outline-secondary disabled';
-                        } elseif ($subStatus === 'submitted' && (int)$mod['submission_editable'] === 0) {
-                            $btnLabel = 'View Submitted Response';
+                        } elseif (in_array($subStatus, ['pending_hod', 'forwarded_to_jdr', 'submitted'], true) && (int)$mod['submission_editable'] === 0) {
+                            $btnLabel = $subStatus === 'pending_hod' ? 'View Submitted (With HOD)' : 'View Finalized Report';
                             $btnClass = 'btn-outline-success';
+                        } elseif ($subStatus === 'returned_by_hod') {
+                            $btnLabel = 'Revise & Resubmit to HOD';
+                            $btnClass = 'btn-danger';
                         } elseif ($subStatus === 'reopened') {
                             $btnLabel = 'Edit Reopened Submission';
                             $btnClass = 'btn-warning';
@@ -513,6 +797,13 @@ include __DIR__ . '/includes/header.php';
                             <div class="card-body p-4 d-flex flex-column">
                                 <h5 class="fw-bold text-dark mb-2"><?= htmlspecialchars($mod['name']) ?></h5>
                                 <p class="text-secondary small mb-3 flex-grow-1"><?= htmlspecialchars($mod['description'] ?? 'Module workspace enabled for your account.') ?></p>
+
+                                <?php if ($subStatus === 'returned_by_hod' && !empty($mod['hod_remarks'])): ?>
+                                    <div class="alert alert-danger py-2 px-3 small mb-3">
+                                        <div class="fw-bold"><i class="bi bi-chat-left-text me-1"></i>HOD Remarks:</div>
+                                        <div><?= htmlspecialchars($mod['hod_remarks']) ?></div>
+                                    </div>
+                                <?php endif; ?>
 
                                 <div class="p-2 px-3 bg-light rounded text-muted small mb-3 border">
                                     <div class="d-flex justify-content-between align-items-center">

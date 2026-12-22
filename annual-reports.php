@@ -173,8 +173,8 @@ include __DIR__ . '/includes/header.php';
             <div class="modal-body p-4">
                 <div class="row g-3">
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Academic Year <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" name="academic_year" placeholder="e.g. 2025-2026" required>
+                        <label class="form-label fw-semibold">Report Calendar Year <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" name="academic_year" placeholder="e.g. 2026" required>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-semibold">Submission Deadline <span class="text-danger">*</span></label>
@@ -182,7 +182,7 @@ include __DIR__ . '/includes/header.php';
                     </div>
                     <div class="col-12">
                         <label class="form-label fw-semibold">Report Title <span class="text-danger">*</span></label>
-                        <input type="text" class="form-control" name="title" placeholder="e.g. Annual Institutional Progress & Research Report 2025–2026" required>
+                        <input type="text" class="form-control" name="title" placeholder="e.g. Annual Institutional Progress & Research Report 2026" required>
                     </div>
                     <div class="col-12">
                         <label class="form-label fw-semibold">Institutional Theme / Motto</label>

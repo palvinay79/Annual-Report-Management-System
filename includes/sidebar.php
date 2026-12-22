@@ -9,6 +9,7 @@ require_once __DIR__ . '/functions.php';
 
 $user = get_current_user_data();
 $isAdmin = is_admin();
+$isHod = is_hod();
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 
 function is_active(string $targetFile, string $currentPath): string {
@@ -17,8 +18,15 @@ function is_active(string $targetFile, string $currentPath): string {
 
 $sidebarMyModules = [];
 $pendingUsersCount = 0;
-if ($user && !$isAdmin) {
+$hodPendingCount = 0;
+if ($user && !$isAdmin && !$isHod) {
     $sidebarMyModules = get_user_assigned_modules((int)$user['id']);
+} elseif ($user && $isHod) {
+    $deptId = (int)($user['department_id'] ?? 0);
+    if ($deptId > 0) {
+        $activeYr = get_current_annual_year();
+        $hodPendingCount = get_hod_pending_count($deptId, $activeYr ? (int)$activeYr['id'] : 0);
+    }
 } elseif ($user && $isAdmin) {
     try {
         $dbSb = getDb();
@@ -43,7 +51,7 @@ if (!empty($user['full_name'])) {
     <!-- Profile Header inside Sidebar -->
     <a href="<?= base_url('profile.php') ?>" class="arms-sidebar-profile text-decoration-none d-block" title="Edit My Profile">
         <div class="d-flex align-items-center gap-2">
-            <div class="arms-avatar <?= $isAdmin ? 'bg-danger bg-opacity-25 text-danger border border-danger border-opacity-25' : 'bg-primary bg-opacity-25 text-info border border-primary border-opacity-25' ?>">
+            <div class="arms-avatar <?= $isAdmin ? 'bg-danger bg-opacity-25 text-danger border border-danger border-opacity-25' : ($isHod ? 'bg-info bg-opacity-25 text-info border border-info border-opacity-25' : 'bg-primary bg-opacity-25 text-info border border-primary border-opacity-25') ?>">
                 <?= htmlspecialchars($sbInitials) ?>
             </div>
             <div style="min-width: 0; flex: 1;">
@@ -51,8 +59,10 @@ if (!empty($user['full_name'])) {
                 <div class="fs-9 text-truncate">
                     <?php if ($isAdmin): ?>
                         <span class="text-danger-emphasis fw-semibold">JDR Administrator</span>
+                    <?php elseif ($isHod): ?>
+                        <span class="text-info fw-semibold">HOD<?= !empty($user['department']) ? ' &bull; ' . htmlspecialchars($user['department']) : '' ?></span>
                     <?php else: ?>
-                        <span class="text-secondary"><?= htmlspecialchars(!empty($user['department']) ? $user['department'] : 'User Portal') ?></span>
+                        <span class="text-secondary">Nodal Officer<?= !empty($user['department']) ? ' &bull; ' . htmlspecialchars($user['department']) : '' ?></span>
                     <?php endif; ?>
                 </div>
             </div>
@@ -64,7 +74,7 @@ if (!empty($user['full_name'])) {
         <li class="nav-item">
             <a href="<?= base_url('dashboard.php') ?>" class="nav-link <?= is_active('dashboard.php', $path) ?>">
                 <i class="bi bi-grid-1x2-fill"></i>
-                <span class="sidebar-link-text"><?= $isAdmin ? 'Admin Dashboard' : 'My Dashboard' ?></span>
+                <span class="sidebar-link-text"><?= $isAdmin ? 'Admin Dashboard' : ($isHod ? 'HOD Dashboard' : 'My Dashboard') ?></span>
             </a>
         </li>
         <li class="nav-item">
@@ -115,6 +125,24 @@ if (!empty($user['full_name'])) {
                     <span class="sidebar-link-text">Form Submissions</span>
                 </a>
             </li>
+        <?php elseif ($isHod): ?>
+            <li class="nav-heading">Department Review</li>
+            <li class="nav-item">
+                <a href="<?= base_url('hod-reviews.php') ?>" class="nav-link <?= (is_active('hod-reviews.php', $path) || is_active('submission-details.php', $path)) ? 'active' : '' ?>">
+                    <i class="bi bi-clipboard2-check-fill"></i>
+                    <span class="sidebar-link-text">Review Submissions</span>
+                    <?php if ($hodPendingCount > 0): ?>
+                        <span class="badge bg-warning text-dark ms-auto fs-9"><?= $hodPendingCount ?></span>
+                    <?php endif; ?>
+                </a>
+            </li>
+            <li class="nav-heading">Archives</li>
+            <li class="nav-item">
+                <a href="<?= base_url('hod-reviews.php?view=previous') ?>" class="nav-link">
+                    <i class="bi bi-archive-fill"></i>
+                    <span class="sidebar-link-text">Previous Reports</span>
+                </a>
+            </li>
         <?php else: ?>
             <li class="nav-heading">My Assigned Modules (<?= count($sidebarMyModules) ?>)</li>
             <?php if (empty($sidebarMyModules)): ?>
@@ -144,7 +172,7 @@ if (!empty($user['full_name'])) {
         <div class="d-flex justify-content-between align-items-center">
             <span class="text-light fw-semibold">ARMS v<?= APP_VERSION ?></span>
             <span class="badge bg-secondary bg-opacity-25 text-light border border-secondary border-opacity-25 fs-9">
-                <?= $isAdmin ? 'Admin' : 'User' ?>
+                <?= $isAdmin ? 'Admin' : ($isHod ? 'HOD' : 'Nodal Officer') ?>
             </span>
         </div>
     </div>

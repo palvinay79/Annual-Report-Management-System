@@ -21,6 +21,7 @@ $hasDepartments = !empty($activeDepts);
 $formData = [
     'full_name'     => '',
     'email'         => '',
+    'role'          => ROLE_NODAL,
     'designation'   => '',
     'department_id' => 0,
     'department'    => '',
@@ -35,6 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $formData['full_name']     = trim($_POST['full_name'] ?? '');
         $formData['email']         = trim($_POST['email'] ?? '');
+        $formData['role']          = trim($_POST['role'] ?? '');
         $formData['designation']   = trim($_POST['designation'] ?? '');
         $formData['department_id'] = !empty($_POST['department_id']) ? (int)$_POST['department_id'] : 0;
         $formData['phone']         = trim($_POST['phone'] ?? '');
@@ -46,6 +48,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($formData['email'] === '' || !filter_var($formData['email'], FILTER_VALIDATE_EMAIL)) {
             $errors[] = 'A valid Email Address is required.';
+        }
+        if (!in_array($formData['role'], [ROLE_NODAL, ROLE_HOD], true)) {
+            $errors[] = 'Please choose whether you are registering as a Nodal Officer or Head of Department (HOD).';
         }
 
         $selectedDept = null;
@@ -77,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if ($existing) {
                     if (($existing['approval_status'] ?? 'approved') === 'pending') {
-                        $errors[] = 'An account with this email is already registered and awaiting administrator approval.';
+                        $errors[] = 'An account with this email is already registered and awaiting JDR Administrator approval.';
                     } else {
                         $errors[] = 'An account with this email address already exists. Please sign in instead.';
                     }
@@ -85,9 +90,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $now = date('Y-m-d H:i:s');
                     $stmt = $db->prepare("
                         INSERT INTO users (role, full_name, email, password_hash, designation, department_id, department, phone, is_active, approval_status, created_at, updated_at)
-                        VALUES ('USER', :name, :email, :pass, :desig, :dept_id, :dept, :phone, 0, 'pending', :cat, :uat)
+                        VALUES (:role, :name, :email, :pass, :desig, :dept_id, :dept, :phone, 0, 'pending', :cat, :uat)
                     ");
                     $stmt->execute([
+                        ':role'    => $formData['role'],
                         ':name'    => $formData['full_name'],
                         ':email'   => strtolower($formData['email']),
                         ':pass'    => password_hash($password, PASSWORD_DEFAULT),
@@ -135,19 +141,26 @@ $csrfToken = get_csrf_token();
 
                 <div class="card-body p-4 p-md-5 bg-white">
                     <?php if ($success): ?>
+                        <?php $registeredRoleLabel = get_role_label($formData['role']); ?>
                         <div class="text-center py-3">
                             <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success-subtle text-success mb-3" style="width: 64px; height: 64px;">
                                 <i class="bi bi-check-circle-fill fs-2"></i>
                             </div>
                             <h4 class="fw-bold text-dark mb-2">Registration Submitted!</h4>
                             <p class="text-secondary mb-3">
-                                Thank you, <strong><?= htmlspecialchars($formData['full_name']) ?></strong>. Your account under
+                                Thank you, <strong><?= htmlspecialchars($formData['full_name']) ?></strong>. Your
+                                <strong><?= htmlspecialchars($registeredRoleLabel) ?></strong> account under
                                 <strong><?= htmlspecialchars($formData['department'] ?: 'your selected department') ?></strong> is currently
-                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25">Pending Admin Approval</span>.
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25">Pending JDR Approval</span>.
                             </p>
                             <div class="alert alert-info text-start small mb-4">
                                 <i class="bi bi-info-circle-fill me-2"></i>
-                                Once approved by the JDR Administrator, you can sign in using <strong><?= htmlspecialchars($formData['email']) ?></strong> and access all reporting modules assigned to your department.
+                                Once approved by the JDR Administrator, you can sign in using <strong><?= htmlspecialchars($formData['email']) ?></strong>
+                                <?php if ($formData['role'] === ROLE_HOD): ?>
+                                    and review, return for revision, or approve &amp; forward submissions from Nodal Officers in your department.
+                                <?php else: ?>
+                                    and fill out &amp; submit the annual reporting modules assigned to your department for your HOD's review.
+                                <?php endif; ?>
                             </div>
                             <a href="<?= base_url('login.php') ?>" class="btn btn-primary px-4 py-2 fw-semibold">
                                 <i class="bi bi-arrow-left me-1"></i> Return to Sign In
@@ -171,6 +184,32 @@ $csrfToken = get_csrf_token();
                         <form action="<?= base_url('register.php') ?>" method="POST" novalidate>
                             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
 
+                            <div class="mb-3">
+                                <label class="form-label fw-semibold small text-secondary text-uppercase d-block">Register As <span class="text-danger">*</span></label>
+                                <div class="row g-2">
+                                    <div class="col-sm-6">
+                                        <input type="radio" class="btn-check" name="role" id="role-nodal" value="NODAL_OFFICER" <?= ($formData['role'] === ROLE_NODAL) ? 'checked' : '' ?> required>
+                                        <label class="btn btn-outline-primary w-100 h-100 text-start p-3 rounded-3" for="role-nodal">
+                                            <div class="d-flex align-items-center gap-2 fw-bold mb-1">
+                                                <i class="bi bi-person-workspace fs-5"></i>
+                                                <span>Nodal Officer</span>
+                                            </div>
+                                            <div class="small fw-normal opacity-75">Fill &amp; submit department modules for HOD review</div>
+                                        </label>
+                                    </div>
+                                    <div class="col-sm-6">
+                                        <input type="radio" class="btn-check" name="role" id="role-hod" value="HOD" <?= ($formData['role'] === ROLE_HOD) ? 'checked' : '' ?> required>
+                                        <label class="btn btn-outline-info w-100 h-100 text-start p-3 rounded-3" for="role-hod">
+                                            <div class="d-flex align-items-center gap-2 fw-bold mb-1">
+                                                <i class="bi bi-person-badge-fill fs-5"></i>
+                                                <span>HOD (Dept Head)</span>
+                                            </div>
+                                            <div class="small fw-normal opacity-75">Review, return with remarks, or forward to JDR</div>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div class="row g-3">
                                 <div class="col-md-6">
                                     <label for="reg-name" class="form-label fw-semibold small text-secondary text-uppercase">Full Name <span class="text-danger">*</span></label>
@@ -192,7 +231,7 @@ $csrfToken = get_csrf_token();
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <div class="form-text fs-9">You will access modules assigned to this department.</div>
+                                    <div class="form-text fs-9">Links your account to your department's modules &amp; workflow.</div>
                                 </div>
 
                                 <div class="col-md-6">
@@ -218,7 +257,7 @@ $csrfToken = get_csrf_token();
 
                             <div class="alert alert-light border small text-muted mt-3 mb-4">
                                 <i class="bi bi-shield-check text-primary me-1"></i>
-                                New registrations default to <strong>Standard User</strong> access and require approval by the JDR Administrator before sign-in is enabled.
+                                All <strong>Nodal Officer</strong> and <strong>HOD</strong> registrations are routed to the <strong>JDR Administrator</strong> for approval before sign-in is enabled.
                             </div>
 
                             <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold shadow-sm mb-3">

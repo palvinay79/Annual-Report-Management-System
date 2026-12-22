@@ -54,6 +54,7 @@ function getDb(): ?PDO {
             ensureDepartmentSchema($pdo, 'mysql');
             ensureDynamicFormsSchema($pdo, 'mysql');
             ensureAnnualYearsSchema($pdo, 'mysql');
+            ensureWorkflowAndCalendarSchema($pdo, 'mysql');
             return $pdo;
         } catch (Throwable $e) {
             $mysqlError = $e->getMessage();
@@ -69,6 +70,7 @@ function getDb(): ?PDO {
                     ensureDepartmentSchema($pdo, 'mysql');
                     ensureDynamicFormsSchema($pdo, 'mysql');
                     ensureAnnualYearsSchema($pdo, 'mysql');
+                    ensureWorkflowAndCalendarSchema($pdo, 'mysql');
                     return $pdo;
                 } catch (Throwable $e2) {
                     // ignore secondary host try
@@ -85,7 +87,7 @@ function getDb(): ?PDO {
     // 2. Fallback to SQLite (zero-config local database)
     $sqliteError = null;
     try {
-        if (!extension_loaded('pdo_sqlite')) {
+        if (!extension_loaded('pdo_sqlite') && !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             throw new Exception("The PHP PDO SQLite extension (pdo_sqlite) is not enabled on this server.");
         }
 
@@ -109,6 +111,7 @@ function getDb(): ?PDO {
         ensureDepartmentSchema($pdo, 'sqlite');
         ensureDynamicFormsSchema($pdo, 'sqlite');
         ensureAnnualYearsSchema($pdo, 'sqlite');
+        ensureWorkflowAndCalendarSchema($pdo, 'sqlite');
         return $pdo;
     } catch (Throwable $e) {
         $sqliteError = $e->getMessage();
@@ -460,25 +463,23 @@ function ensureAnnualYearsSchema(PDO $pdo, string $driver): void {
             ");
         }
 
-        // Seed initial Annual Years strictly ONCE on first setup
+        // Seed initial Calendar Annual Years strictly ONCE on first setup (e.g. 2024, 2025, 2026)
         if (get_app_setting($pdo, 'annual_years_initialized') !== '1') {
             $ayCount = (int)$pdo->query("SELECT COUNT(*) FROM annual_years")->fetchColumn();
             if ($ayCount === 0) {
                 $now = date('Y-m-d H:i:s');
                 $curY = (int)date('Y');
-                // Academic / Annual cycle e.g. 2025-2026, 2026-2027
-                $startY = ((int)date('n') >= 4) ? $curY : ($curY - 1);
-                $prevY1 = $startY - 1;
-                $prevY2 = $startY - 2;
+                $prevY1 = $curY - 1;
+                $prevY2 = $curY - 2;
 
                 $insAy = $pdo->prepare("
                     INSERT INTO annual_years (year_label, start_date, end_date, is_current, is_active, created_at, updated_at)
                     VALUES (:lbl, :sd, :ed, :cur, 1, :cat, :uat)
                 ");
                 $seedYears = [
-                    [$prevY2 . '-' . ($prevY2 + 1), $prevY2 . '-04-01', ($prevY2 + 1) . '-03-31', 0],
-                    [$prevY1 . '-' . ($prevY1 + 1), $prevY1 . '-04-01', ($prevY1 + 1) . '-03-31', 0],
-                    [$startY . '-' . ($startY + 1), $startY . '-04-01', ($startY + 1) . '-03-31', 1],
+                    [(string)$prevY2, $prevY2 . '-01-01', $prevY2 . '-12-31', 0],
+                    [(string)$prevY1, $prevY1 . '-01-01', $prevY1 . '-12-31', 0],
+                    [(string)$curY,   $curY . '-01-01',   $curY . '-12-31',   1],
                 ];
                 foreach ($seedYears as $sy) {
                     $insAy->execute([
@@ -598,6 +599,102 @@ function ensureAnnualYearsSchema(PDO $pdo, string $driver): void {
         }
     } catch (Throwable $e) {
         error_log("Annual Years Migration Notice: " . $e->getMessage());
+    }
+}
+
+/**
+ * Non-destructive migration for:
+ * 1. Nodal Officer & HOD roles (users.role)
+ * 2. HOD Review workflow columns on form_submissions (hod_reviewed_by, hod_reviewed_at, hod_remarks, status ENUM)
+ * 3. Converting legacy YYYY-YYYY academic years to single calendar years (e.g. 2025, 2026) once
+ */
+function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
+    try {
+        $now = date('Y-m-d H:i:s');
+
+        // 1. Users role migration (expand MySQL ENUM + convert legacy 'USER' -> 'NODAL_OFFICER')
+        if ($driver === 'mysql') {
+            $hasUsers = $pdo->query("SHOW TABLES LIKE 'users'")->rowCount() > 0;
+            if ($hasUsers) {
+                $col = $pdo->query("SHOW COLUMNS FROM users LIKE 'role'")->fetch();
+                $type = strtolower((string)($col['Type'] ?? ''));
+                if ($type !== '' && (strpos($type, 'hod') === false || strpos($type, 'nodal_officer') === false)) {
+                    $pdo->exec("ALTER TABLE users MODIFY COLUMN role ENUM('JDR', 'HOD', 'NODAL_OFFICER', 'USER') NOT NULL DEFAULT 'NODAL_OFFICER'");
+                }
+            }
+        }
+
+        if (get_app_setting($pdo, 'roles_nodal_hod_v1') !== '1') {
+            $pdo->exec("UPDATE users SET role = 'NODAL_OFFICER' WHERE role = 'USER'");
+            set_app_setting($pdo, 'roles_nodal_hod_v1', '1');
+        }
+
+        // 2. HOD review columns & status values on form_submissions
+        if ($driver === 'mysql') {
+            $hasSubs = $pdo->query("SHOW TABLES LIKE 'form_submissions'")->rowCount() > 0;
+            if ($hasSubs) {
+                $cols = [];
+                foreach ($pdo->query("SHOW COLUMNS FROM form_submissions")->fetchAll() as $c) {
+                    $cols[strtolower($c['Field'])] = $c;
+                }
+                if (!isset($cols['hod_reviewed_by'])) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN hod_reviewed_by INT UNSIGNED NULL AFTER submitted_at");
+                }
+                if (!isset($cols['hod_reviewed_at'])) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN hod_reviewed_at DATETIME NULL AFTER hod_reviewed_by");
+                }
+                if (!isset($cols['hod_remarks'])) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN hod_remarks TEXT NULL AFTER hod_reviewed_at");
+                }
+                $statusType = strtolower((string)($cols['status']['Type'] ?? ''));
+                if ($statusType !== '' && (strpos($statusType, 'pending_hod') === false || strpos($statusType, 'forwarded_to_jdr') === false)) {
+                    $pdo->exec("ALTER TABLE form_submissions MODIFY COLUMN status ENUM('draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'submitted', 'reopened') NOT NULL DEFAULT 'draft'");
+                }
+            }
+        } else {
+            $hasSubs = (bool)$pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='form_submissions'")->fetchColumn();
+            if ($hasSubs) {
+                $cols = [];
+                foreach ($pdo->query("PRAGMA table_info(form_submissions)")->fetchAll() as $c) {
+                    $cols[] = strtolower($c['name']);
+                }
+                if (!in_array('hod_reviewed_by', $cols, true)) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN hod_reviewed_by INTEGER NULL");
+                }
+                if (!in_array('hod_reviewed_at', $cols, true)) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN hod_reviewed_at DATETIME NULL");
+                }
+                if (!in_array('hod_remarks', $cols, true)) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN hod_remarks TEXT NULL");
+                }
+            }
+        }
+
+        // 3. One-time conversion of legacy YYYY-YYYY labels to single calendar years (e.g. 2026-2027 -> 2026)
+        if (get_app_setting($pdo, 'calendar_years_v1') !== '1') {
+            $rows = $pdo->query("SELECT id, year_label FROM annual_years ORDER BY id ASC")->fetchAll();
+            $chkExists = $pdo->prepare("SELECT id FROM annual_years WHERE year_label = :lbl AND id != :id LIMIT 1");
+            $updYr = $pdo->prepare("UPDATE annual_years SET year_label = :lbl, start_date = :sd, end_date = :ed, updated_at = :uat WHERE id = :id");
+            foreach ($rows as $r) {
+                $lbl = trim((string)$r['year_label']);
+                if (preg_match('/^(\d{4})\s*[-–\/]\s*\d{2,4}$/', $lbl, $m)) {
+                    $singleYear = $m[1];
+                    $chkExists->execute([':lbl' => $singleYear, ':id' => (int)$r['id']]);
+                    if (!$chkExists->fetch()) {
+                        $updYr->execute([
+                            ':lbl' => $singleYear,
+                            ':sd'  => $singleYear . '-01-01',
+                            ':ed'  => $singleYear . '-12-31',
+                            ':uat' => $now,
+                            ':id'  => (int)$r['id'],
+                        ]);
+                    }
+                }
+            }
+            set_app_setting($pdo, 'calendar_years_v1', '1');
+        }
+    } catch (Throwable $e) {
+        error_log("Workflow/Calendar Migration Notice: " . $e->getMessage());
     }
 }
 

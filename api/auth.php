@@ -21,7 +21,13 @@ try {
 
     // Role switcher
     if ($action === 'switch_role') {
-        $role = $_GET['role'] ?? 'JDR';
+        $role = strtoupper(trim($_GET['role'] ?? ROLE_JDR));
+        if ($role === ROLE_USER) {
+            $role = ROLE_NODAL;
+        }
+        if (!in_array($role, [ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+            $role = ROLE_JDR;
+        }
         $stmt = $db->prepare("SELECT * FROM users WHERE role = :role AND is_active = 1 AND approval_status = 'approved' ORDER BY id ASC LIMIT 1");
         $stmt->execute([':role' => $role]);
         $user = $stmt->fetch();
@@ -30,7 +36,7 @@ try {
             login_user($user);
             redirect('dashboard.php');
         } else {
-            redirect('login.php?error=No+active+approved+account+found+for+that+role');
+            redirect('login.php?error=' . urlencode('No active approved account found for role: ' . get_role_label($role)));
         }
     }
 

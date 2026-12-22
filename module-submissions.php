@@ -106,7 +106,7 @@ if ($search !== '') {
     }
 }
 
-if (in_array($status, ['draft', 'submitted', 'reopened'], true)) {
+if (in_array($status, ['draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'submitted', 'reopened'], true)) {
     $where[] = 's.status = :status';
     $params[':status'] = $status;
 }
@@ -124,12 +124,16 @@ if ($dateTo !== '') {
 $sql = "
     SELECT s.*,
            u.full_name AS user_name, u.email AS user_email, u.designation AS user_desig,
+           d.name AS department_name,
            m.name AS module_name, m.code AS module_code,
-           ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current
+           ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current,
+           hod.full_name AS hod_reviewer_name
     FROM form_submissions s
     JOIN users u ON s.user_id = u.id
+    LEFT JOIN departments d ON d.id = u.department_id
     JOIN modules m ON s.module_id = m.id
     LEFT JOIN annual_years ay ON s.annual_year_id = ay.id
+    LEFT JOIN users hod ON hod.id = s.hod_reviewed_by
     WHERE " . implode(' AND ', $where) . "
     ORDER BY {$orderColSql} {$sortDir}, s.id DESC
 ";
@@ -250,9 +254,12 @@ include __DIR__ . '/includes/header.php';
                     <label class="form-label fs-8 fw-semibold text-muted mb-1">Status</label>
                     <select class="form-select form-select-sm" name="status">
                         <option value="">All Statuses</option>
-                        <option value="submitted" <?= $status === 'submitted' ? 'selected' : '' ?>>Submitted</option>
+                        <option value="forwarded_to_jdr" <?= $status === 'forwarded_to_jdr' ? 'selected' : '' ?>>Forwarded to JDR</option>
+                        <option value="pending_hod" <?= $status === 'pending_hod' ? 'selected' : '' ?>>Pending HOD Review</option>
+                        <option value="returned_by_hod" <?= $status === 'returned_by_hod' ? 'selected' : '' ?>>Returned for Revision</option>
                         <option value="draft" <?= $status === 'draft' ? 'selected' : '' ?>>Draft</option>
                         <option value="reopened" <?= $status === 'reopened' ? 'selected' : '' ?>>Reopened</option>
+                        <option value="submitted" <?= $status === 'submitted' ? 'selected' : '' ?>>Submitted (Legacy)</option>
                     </select>
                 </div>
 
@@ -305,13 +312,13 @@ include __DIR__ . '/includes/header.php';
                             <input class="form-check-input" type="checkbox" id="select-all-subs" title="Select All">
                         </th>
                         <th><?= sort_link('id', 'Submission ID', $sortBy, $sortDir) ?></th>
-                        <th><?= sort_link('user_name', 'User Name', $sortBy, $sortDir) ?></th>
+                        <th><?= sort_link('user_name', 'Nodal Officer / Dept', $sortBy, $sortDir) ?></th>
                         <th>User Email</th>
                         <th><?= sort_link('module_name', 'Module Name', $sortBy, $sortDir) ?></th>
-                        <th><?= sort_link('annual_year', 'Annual Year', $sortBy, $sortDir) ?></th>
+                        <th><?= sort_link('annual_year', 'Report Year', $sortBy, $sortDir) ?></th>
                         <th><?= sort_link('submitted_at', 'Submission Date', $sortBy, $sortDir) ?></th>
                         <th><?= sort_link('updated_at', 'Last Updated', $sortBy, $sortDir) ?></th>
-                        <th><?= sort_link('status', 'Status', $sortBy, $sortDir) ?></th>
+                        <th><?= sort_link('status', 'Status & HOD Review', $sortBy, $sortDir) ?></th>
                         <th class="text-end">Actions</th>
                     </tr>
                 </thead>
@@ -338,7 +345,9 @@ include __DIR__ . '/includes/header.php';
                                 </td>
                                 <td>
                                     <div class="fw-bold text-dark"><?= htmlspecialchars($s['user_name']) ?></div>
-                                    <?php if (!empty($s['user_desig'])): ?>
+                                    <?php if (!empty($s['department_name'])): ?>
+                                        <div class="text-primary fs-9 fw-semibold"><?= htmlspecialchars($s['department_name']) ?></div>
+                                    <?php elseif (!empty($s['user_desig'])): ?>
                                         <div class="text-muted fs-9"><?= htmlspecialchars($s['user_desig']) ?></div>
                                     <?php endif; ?>
                                 </td>
@@ -373,6 +382,14 @@ include __DIR__ . '/includes/header.php';
                                     <span class="badge <?= $stMeta['badge'] ?>">
                                         <i class="bi <?= $stMeta['icon'] ?> me-1"></i><?= $stMeta['label'] ?>
                                     </span>
+                                    <?php if (!empty($s['hod_reviewer_name'])): ?>
+                                        <div class="text-muted fs-9 mt-1">HOD: <?= htmlspecialchars($s['hod_reviewer_name']) ?></div>
+                                    <?php endif; ?>
+                                    <?php if (!empty($s['hod_remarks'])): ?>
+                                        <div class="text-secondary fs-9 text-truncate" style="max-width: 170px;" title="<?= htmlspecialchars($s['hod_remarks']) ?>">
+                                            "<?= htmlspecialchars($s['hod_remarks']) ?>"
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="text-end">
                                     <div class="d-inline-flex gap-1">

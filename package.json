@@ -7,7 +7,7 @@
     "dev": "bash ./serve.sh",
     "build": "echo 'PHP application ready'",
     "preview": "bash ./serve.sh",
-    "lint": "php -l router.php"
+    "lint": "PATH=\"$PWD/.local/bin:$PATH\" php -l router.php"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

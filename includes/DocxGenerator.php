@@ -96,12 +96,19 @@ class DocxGenerator {
 
         // 4. Submission Metadata Summary Table
         $annualYearLabel = !empty($sub['annual_year_label']) ? (string)$sub['annual_year_label'] : '—';
+        $deptLabel       = !empty($sub['user_department_name']) ? (string)$sub['user_department_name'] : '—';
+        $hodReviewer     = !empty($sub['hod_reviewer_name'])
+            ? ($sub['hod_reviewer_name'] . (!empty($sub['hod_reviewed_at']) ? ' (' . format_date($sub['hod_reviewed_at']) . ')' : ''))
+            : 'Pending HOD Review';
+        $hodRemarks      = !empty($sub['hod_remarks']) ? (string)$sub['hod_remarks'] : '—';
+
         $metaRows = [
-            ['Submission ID', $subCode, 'Annual Reporting Year', $annualYearLabel],
-            ['Submission Status', $statusMeta['label'], 'Module Code', $sub['module_code']],
-            ['Submitted By', $sub['user_name'] . (!empty($sub['user_designation']) ? ' — ' . $sub['user_designation'] : ''), 'User Email', $sub['user_email']],
-            ['Module Name', $sub['module_name'], 'Submission Date', $subDate],
-            ['Last Updated', $updatedDate, 'Portal', $this->portalName],
+            ['Submission ID', $subCode, 'Calendar Report Year', $annualYearLabel],
+            ['Workflow Status', $statusMeta['label'], 'Department', $deptLabel],
+            ['Nodal Officer', $sub['user_name'] . (!empty($sub['user_designation']) ? ' — ' . $sub['user_designation'] : ''), 'Email', $sub['user_email']],
+            ['Module Name', $sub['module_name'] . ' (' . $sub['module_code'] . ')', 'Submission Date', $subDate],
+            ['HOD Reviewer', $hodReviewer, 'Last Updated', $updatedDate],
+            ['HOD Remarks', $hodRemarks, 'Portal', $this->portalName],
         ];
         $xml .= $this->buildMetadataTableXml($metaRows);
 

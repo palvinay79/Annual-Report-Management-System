@@ -1,9 +1,9 @@
 <?php
 /**
  * Annual Reporting Years Management (JDR Admin Only)
- * Admin can add annual years (e.g., 2025-2026, 2026-2027), set the active Current Year,
+ * Admin can add single calendar years (e.g., 2025, 2026, 2027), set the active Current Year,
  * edit year dates/labels, or delete unused years.
- * Only the Current Annual Year can be filled/edited by users; all other years are read-only.
+ * Only the Current Calendar Year can be filled/edited; all previous years remain strictly read-only.
  */
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
@@ -28,7 +28,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $makeCur   = !empty($_POST['is_current']) ? 1 : 0;
 
             if ($label === '') {
-                redirect('annual-years.php?error=' . urlencode('Annual Year label is required (e.g. 2026-2027).'));
+                redirect('annual-years.php?error=' . urlencode('Calendar Year is required (e.g. 2026).'));
+            }
+            if (!preg_match('/^\d{4}$/', $label)) {
+                redirect('annual-years.php?error=' . urlencode('Please enter a single 4-digit calendar year (e.g. 2025, 2026, 2027).'));
+            }
+            if ($startDate === null) {
+                $startDate = $label . '-01-01';
+            }
+            if ($endDate === null) {
+                $endDate = $label . '-12-31';
             }
 
             $chk = $db->prepare("SELECT id FROM annual_years WHERE LOWER(year_label) = LOWER(:lbl) LIMIT 1");
@@ -88,7 +97,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $endDate   = trim($_POST['end_date'] ?? '') ?: null;
 
             if ($id <= 0 || $label === '') {
-                redirect('annual-years.php?error=' . urlencode('Valid Annual Year label is required.'));
+                redirect('annual-years.php?error=' . urlencode('Valid calendar year is required.'));
+            }
+            if (!preg_match('/^\d{4}$/', $label)) {
+                redirect('annual-years.php?error=' . urlencode('Please enter a single 4-digit calendar year (e.g. 2025, 2026, 2027).'));
+            }
+            if ($startDate === null) {
+                $startDate = $label . '-01-01';
+            }
+            if ($endDate === null) {
+                $endDate = $label . '-12-31';
             }
 
             $chk = $db->prepare("SELECT id FROM annual_years WHERE LOWER(year_label) = LOWER(:lbl) AND id != :id LIMIT 1");
@@ -143,7 +161,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $years = $db->query("
     SELECT ay.*,
            (SELECT COUNT(*) FROM form_submissions fs WHERE fs.annual_year_id = ay.id) AS submission_count,
-           (SELECT COUNT(*) FROM form_submissions fs WHERE fs.annual_year_id = ay.id AND fs.status = 'submitted') AS finalized_count
+           (SELECT COUNT(*) FROM form_submissions fs WHERE fs.annual_year_id = ay.id AND fs.status IN ('forwarded_to_jdr', 'submitted')) AS finalized_count,
+           (SELECT COUNT(*) FROM form_submissions fs WHERE fs.annual_year_id = ay.id AND fs.status = 'pending_hod') AS pending_hod_count
     FROM annual_years ay
     ORDER BY ay.is_current DESC, ay.year_label DESC
 ")->fetchAll();
@@ -157,14 +176,14 @@ include __DIR__ . '/includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-2 border-bottom gap-2">
         <div>
             <h2 class="fw-bold mb-1">Annual Reporting Years</h2>
-            <p class="text-muted mb-0">Manage annual cycles (e.g., 2025-2026, 2026-2027). Users can fill and edit only the Current Year; previous years remain strictly read-only.</p>
+            <p class="text-muted mb-0">Set the active calendar year (one report per calendar year, e.g., 2025, 2026, 2027). Only the Current Year is open for entry, editing, and HOD review.</p>
         </div>
         <div class="d-flex gap-2">
             <a href="<?= base_url('module-submissions.php') ?>" class="btn btn-outline-secondary">
                 <i class="bi bi-inbox-fill me-1"></i> View Submissions
             </a>
             <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addYearModal">
-                <i class="bi bi-calendar-plus-fill me-1"></i> Add Annual Year
+                <i class="bi bi-calendar-plus-fill me-1"></i> Add Calendar Year
             </button>
         </div>
     </div>
@@ -232,7 +251,7 @@ include __DIR__ . '/includes/header.php';
                             <td colspan="5" class="text-center py-5 text-muted">
                                 <i class="bi bi-calendar-x fs-1 d-block mb-2 opacity-50"></i>
                                 <div class="fw-semibold text-dark mb-1">No Annual Years Configured</div>
-                                <p class="small mb-3">Click "Add Annual Year" to create a reporting cycle such as 2026-2027.</p>
+                                <p class="small mb-3">Click "Add Calendar Year" to create a reporting year such as 2026.</p>
                             </td>
                         </tr>
                     <?php else: ?>
@@ -270,7 +289,7 @@ include __DIR__ . '/includes/header.php';
                                 <td>
                                     <a href="<?= base_url('module-submissions.php?year_id=' . (int)$yr['id']) ?>" class="badge bg-light text-dark border text-decoration-none">
                                         <i class="bi bi-inbox me-1 text-primary"></i><?= (int)$yr['submission_count'] ?> Total
-                                        (<?= (int)$yr['finalized_count'] ?> Finalized)
+                                        (<?= (int)$yr['finalized_count'] ?> Forwarded<?= (int)$yr['pending_hod_count'] > 0 ? ', ' . (int)$yr['pending_hod_count'] . ' Pending HOD' : '' ?>)
                                     </a>
                                 </td>
                                 <td class="text-end">
@@ -329,9 +348,9 @@ include __DIR__ . '/includes/header.php';
             </div>
             <div class="modal-body p-4">
                 <div class="mb-3">
-                    <label class="form-label fw-semibold">Annual Year Label <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control" name="year_label" placeholder="e.g. 2027-2028" required>
-                    <div class="form-text">Format example: 2025-2026, 2026-2027, 2027-2028</div>
+                    <label class="form-label fw-semibold">Calendar Year <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" name="year_label" placeholder="e.g. 2027" pattern="\d{4}" maxlength="4" required>
+                    <div class="form-text">Single calendar year format: 2025, 2026, 2027. Dates default to Jan 1 – Dec 31 if left blank.</div>
                 </div>
                 <div class="row g-3 mb-3">
                     <div class="col-6">
@@ -369,8 +388,9 @@ include __DIR__ . '/includes/header.php';
             </div>
             <div class="modal-body p-4">
                 <div class="mb-3">
-                    <label class="form-label fw-semibold">Annual Year Label <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control" name="year_label" id="edit-yr-label" required>
+                    <label class="form-label fw-semibold">Calendar Year <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" name="year_label" id="edit-yr-label" pattern="\d{4}" maxlength="4" required>
+                    <div class="form-text">Single 4-digit calendar year (e.g. 2025, 2026, 2027).</div>
                 </div>
                 <div class="row g-3">
                     <div class="col-6">

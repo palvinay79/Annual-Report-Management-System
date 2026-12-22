@@ -99,7 +99,7 @@ if (!$selectedYearObj && $currentYear) {
 $search     = trim($_GET['q'] ?? '');
 $deptFilter = !empty($_GET['department_id']) ? (int)$_GET['department_id'] : 0;
 $subFilter  = trim($_GET['sub_status'] ?? '');
-if (!in_array($subFilter, ['', 'submitted', 'draft', 'reopened', 'not_started'], true)) {
+if (!in_array($subFilter, ['', 'forwarded_to_jdr', 'pending_hod', 'returned_by_hod', 'submitted', 'draft', 'reopened', 'not_started'], true)) {
     $subFilter = '';
 }
 
@@ -159,9 +159,9 @@ $countNotStarted = 0;
 
 foreach ($allAssignedUsers as $au) {
     $st = $au['submission_status'] ?? '';
-    if ($st === 'submitted') {
+    if (in_array($st, ['forwarded_to_jdr', 'submitted'], true)) {
         $countSubmitted++;
-    } elseif ($st === 'draft' || $st === 'reopened') {
+    } elseif (in_array($st, ['pending_hod', 'returned_by_hod', 'draft', 'reopened'], true)) {
         $countInProgress++;
     } else {
         $countNotStarted++;
@@ -507,8 +507,10 @@ include __DIR__ . '/includes/header.php';
                                     <div class="d-flex flex-wrap gap-1 mt-1">
                                         <?php if ($u['role'] === ROLE_JDR): ?>
                                             <span class="badge bg-danger fs-9"><i class="bi bi-shield-fill me-1"></i>JDR Admin</span>
+                                        <?php elseif ($u['role'] === ROLE_HOD): ?>
+                                            <span class="badge bg-info-subtle text-info-emphasis border border-info border-opacity-25 fs-9"><i class="bi bi-person-badge-fill me-1"></i>HOD</span>
                                         <?php else: ?>
-                                            <span class="badge bg-secondary fs-9">User / Staff</span>
+                                            <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 fs-9"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
                                         <?php endif; ?>
 
                                         <?php if ($appStatus === 'pending'): ?>

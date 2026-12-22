@@ -28,7 +28,10 @@ if ($submissionId > 0) {
         exit('Submission not found.');
     }
 
-    if (!is_admin() && (int)$bundle['submission']['user_id'] !== (int)$user['id']) {
+    $canExport = is_admin()
+        || ((int)$bundle['submission']['user_id'] === (int)$user['id'])
+        || (is_hod() && (int)($user['department_id'] ?? 0) > 0 && (int)($user['department_id'] ?? 0) === (int)($bundle['submission']['user_department_id'] ?? 0));
+    if (!$canExport) {
         http_response_code(403);
         exit('Access denied.');
     }
@@ -87,7 +90,7 @@ if ($submissionId > 0) {
     }
 
     $status = trim($_REQUEST['status'] ?? '');
-    if (in_array($status, ['draft', 'submitted', 'reopened'], true)) {
+    if (in_array($status, ['draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'submitted', 'reopened'], true)) {
         $sql .= " AND s.status = :status";
         $params[':status'] = $status;
     }

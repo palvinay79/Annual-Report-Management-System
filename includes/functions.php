@@ -123,6 +123,30 @@ function get_annual_year_by_id(int $yearId): ?array {
 }
 
 /**
+ * Returns the count of submissions pending HOD review for a given department (current year optional).
+ */
+function get_hod_pending_count(int $departmentId, int $yearId = 0): int {
+    if ($departmentId <= 0) return 0;
+    $db = getDb();
+    if (!$db) return 0;
+    $sql = "
+        SELECT COUNT(*)
+        FROM form_submissions s
+        JOIN users u ON u.id = s.user_id
+        WHERE u.department_id = :did
+          AND s.status IN ('pending_hod', 'submitted')
+    ";
+    $params = [':did' => $departmentId];
+    if ($yearId > 0) {
+        $sql .= " AND s.annual_year_id = :yid";
+        $params[':yid'] = $yearId;
+    }
+    $stmt = $db->prepare($sql);
+    $stmt->execute($params);
+    return (int)$stmt->fetchColumn();
+}
+
+/**
  * Summary statistics for JDR Admin dashboard.
  */
 function get_admin_stats(): array {
@@ -137,10 +161,20 @@ function get_admin_stats(): array {
     $publishedForms   = (int)$db->query("SELECT COUNT(*) FROM forms WHERE status = 'published'")->fetchColumn();
     $currentYear      = get_current_annual_year();
     $currentYearSubs  = 0;
+    $pendingHodCount  = 0;
+    $forwardedCount   = 0;
     if ($currentYear) {
         $stmtCys = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid");
         $stmtCys->execute([':yid' => (int)$currentYear['id']]);
         $currentYearSubs = (int)$stmtCys->fetchColumn();
+
+        $stmtPh = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status = 'pending_hod'");
+        $stmtPh->execute([':yid' => (int)$currentYear['id']]);
+        $pendingHodCount = (int)$stmtPh->fetchColumn();
+
+        $stmtFw = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status = 'forwarded_to_jdr'");
+        $stmtFw->execute([':yid' => (int)$currentYear['id']]);
+        $forwardedCount = (int)$stmtFw->fetchColumn();
     }
 
     return [
@@ -154,5 +188,7 @@ function get_admin_stats(): array {
         'published_forms'          => $publishedForms,
         'current_year'             => $currentYear,
         'current_year_submissions' => $currentYearSubs,
+        'pending_hod_count'        => $pendingHodCount,
+        'forwarded_jdr_count'      => $forwardedCount,
     ];
 }

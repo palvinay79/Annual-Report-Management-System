@@ -315,6 +315,24 @@ function format_file_size(int $bytes): string {
 
 function get_submission_status_meta(string $status): array {
     switch ($status) {
+        case 'forwarded_to_jdr':
+            return [
+                'label' => 'Forwarded to JDR',
+                'badge' => 'bg-success-subtle text-success border border-success border-opacity-25',
+                'icon'  => 'bi-send-check-fill'
+            ];
+        case 'pending_hod':
+            return [
+                'label' => 'Pending HOD Review',
+                'badge' => 'bg-info-subtle text-info-emphasis border border-info border-opacity-25',
+                'icon'  => 'bi-hourglass-split'
+            ];
+        case 'returned_by_hod':
+            return [
+                'label' => 'Returned for Revision',
+                'badge' => 'bg-danger-subtle text-danger border border-danger border-opacity-25',
+                'icon'  => 'bi-arrow-return-left'
+            ];
         case 'submitted':
             return [
                 'label' => 'Submitted',
@@ -439,11 +457,17 @@ function get_submission_bundle(PDO $db, int $submissionId): ?array {
     $stmt = $db->prepare("
         SELECT s.*,
                u.full_name AS user_name, u.email AS user_email, u.designation AS user_designation,
+               u.role AS user_role, u.department_id AS user_department_id,
+               COALESCE(d.name, u.department) AS user_department_name,
+               d.code AS user_department_code,
+               hod.full_name AS hod_reviewer_name, hod.email AS hod_reviewer_email,
                m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
                f.title AS form_title, f.description AS form_description, f.status AS form_status,
                ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current
         FROM form_submissions s
         JOIN users u ON s.user_id = u.id
+        LEFT JOIN departments d ON d.id = u.department_id
+        LEFT JOIN users hod ON hod.id = s.hod_reviewed_by
         JOIN modules m ON s.module_id = m.id
         JOIN forms f ON s.form_id = f.id
         LEFT JOIN annual_years ay ON s.annual_year_id = ay.id
@@ -587,13 +611,19 @@ function process_user_form_submission(
     $stmtEx->execute([':mid' => $module['id'], ':uid' => $userId, ':yid' => $annualYearId]);
     $existingSub = $stmtEx->fetch();
 
-    // Enforce editing lock: once submitted, user cannot edit unless admin reopened (is_editable = 1)
-    if ($existingSub && $existingSub['status'] === 'submitted' && (int)$existingSub['is_editable'] === 0) {
+    // Enforce editing lock: once submitted to HOD, forwarded to JDR, or locked, user cannot edit unless returned/reopened
+    $lockedStatuses = ['pending_hod', 'forwarded_to_jdr', 'submitted'];
+    if ($existingSub && in_array($existingSub['status'], $lockedStatuses, true) && (int)$existingSub['is_editable'] === 0) {
+        $lockMsg = ($existingSub['status'] === 'pending_hod')
+            ? 'This submission has already been submitted to your HOD for review and cannot be edited unless returned for revision.'
+            : (($existingSub['status'] === 'forwarded_to_jdr')
+                ? 'This submission has been approved by the HOD and forwarded to JDR. Editing is locked.'
+                : 'This submission has already been submitted and locked. Editing is only allowed if reopened.');
         return [
-            'ok'     => false,
-            'errors' => ['This submission has already been submitted and locked. Editing is only allowed if the Administrator reopens it.'],
+            'ok'            => false,
+            'errors'        => [$lockMsg],
             'submission_id' => (int)$existingSub['id'],
-            'status' => $existingSub['status'],
+            'status'        => $existingSub['status'],
         ];
     }
 
@@ -721,9 +751,17 @@ function process_user_form_submission(
     }
 
     $now = date('Y-m-d H:i:s');
-    $newStatus = $isFinalSubmit ? 'submitted' : 'draft';
-    $isEditable = $isFinalSubmit ? 0 : 1;
-    $submittedAt = $isFinalSubmit ? $now : ($existingSub['submitted_at'] ?? null);
+    // When a Nodal Officer submits, it goes to their Department HOD for review.
+    // When saving as draft, keep 'returned_by_hod' if it was returned so remarks remain highlighted until resubmitted.
+    if ($isFinalSubmit) {
+        $newStatus = 'pending_hod';
+        $isEditable = 0;
+        $submittedAt = $now;
+    } else {
+        $newStatus = ($existingSub && $existingSub['status'] === 'returned_by_hod') ? 'returned_by_hod' : 'draft';
+        $isEditable = 1;
+        $submittedAt = $existingSub['submitted_at'] ?? null;
+    }
 
     $db->beginTransaction();
     try {

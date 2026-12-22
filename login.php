@@ -158,18 +158,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                         <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="ananya@iast.ac.in">
                             <div class="d-flex align-items-center gap-2">
-                                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">USER</span>
+                                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">NODAL</span>
                                 <span class="fw-semibold text-dark small">Dr. Ananya Sharma</span>
                             </div>
-                            <span class="fs-9 text-secondary fw-semibold">Assigned User &rarr;</span>
+                            <span class="fs-9 text-secondary fw-semibold">Nodal Officer &rarr;</span>
                         </button>
 
                         <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="rajesh@iast.ac.in">
                             <div class="d-flex align-items-center gap-2">
-                                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">USER</span>
+                                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">NODAL</span>
                                 <span class="fw-semibold text-dark small">Prof. Rajesh Khanna</span>
                             </div>
-                            <span class="fs-9 text-secondary fw-semibold">Assigned User &rarr;</span>
+                            <span class="fs-9 text-secondary fw-semibold">Nodal Officer &rarr;</span>
                         </button>
                     </div>
                 </div>

@@ -1,54 +1,30 @@
 <?php
 /**
- * Admin Individual Submission Detail View (JDR Admin Only)
- * Displays complete submitted fields, downloadable attachments, editing lock/reopen controls, and DOCX export.
+ * Submission Detail & HOD Review View (JDR Admin & Department HOD)
+ * - HOD can review submissions from Nodal Officers in their own department:
+ *   Approve & Forward to JDR, or Return for Revision (mandatory remarks).
+ * - JDR Admin can view all submissions, inspect HOD review trail, reopen/lock current-year reports, and export DOCX.
+ * - Previous calendar year reports are strictly read-only for everyone.
  */
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
 require_once __DIR__ . '/includes/form_helpers.php';
 
-require_admin();
-$db = getDb();
-$csrfToken = get_csrf_token();
+require_hod_or_admin();
+$currentUser = get_current_user_data();
+$isAdmin     = is_admin();
+$isHod       = is_hod();
+$db          = getDb();
+$csrfToken   = get_csrf_token();
 
 $submissionId = !empty($_GET['id']) ? (int)$_GET['id'] : 0;
 if (!$submissionId) {
-    redirect('module-submissions.php?error=Invalid+submission+ID');
-}
-
-// Handle Reopen / Lock Submission
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
-    if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
-        redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Security token expired.'));
-    }
-
-    $action = trim($_POST['action']);
-    $now = date('Y-m-d H:i:s');
-    if ($action === 'reopen_submission') {
-        $stmtChkYr = $db->prepare("
-            SELECT ay.is_current, ay.year_label
-            FROM form_submissions s
-            LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
-            WHERE s.id = :id LIMIT 1
-        ");
-        $stmtChkYr->execute([':id' => $submissionId]);
-        $yrRow = $stmtChkYr->fetch();
-        if ($yrRow && $yrRow['is_current'] !== null && (int)$yrRow['is_current'] !== 1) {
-            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous annual year reports (' . $yrRow['year_label'] . ') are permanently read-only and cannot be reopened.'));
-        }
-        $db->prepare("UPDATE form_submissions SET status = 'reopened', is_editable = 1, updated_at = :uat WHERE id = :id")
-           ->execute([':uat' => $now, ':id' => $submissionId]);
-        redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission reopened. The user can now edit and re-submit their response.'));
-    } elseif ($action === 'lock_submission') {
-        $db->prepare("UPDATE form_submissions SET status = 'submitted', is_editable = 0, updated_at = :uat WHERE id = :id")
-           ->execute([':uat' => $now, ':id' => $submissionId]);
-        redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission locked against further user edits.'));
-    }
+    redirect(($isAdmin ? 'module-submissions.php' : 'hod-reviews.php') . '?error=Invalid+submission+ID');
 }
 
 $bundle = get_submission_bundle($db, $submissionId);
 if (!$bundle) {
-    redirect('module-submissions.php?error=Submission+not+found');
+    redirect(($isAdmin ? 'module-submissions.php' : 'hod-reviews.php') . '?error=Submission+not+found');
 }
 
 $sub    = $bundle['submission'];
@@ -56,10 +32,119 @@ $fields = $bundle['fields'];
 $values = $bundle['values'];
 $files  = $bundle['files'];
 
-$subCode        = format_submission_code((int)$sub['id']);
-$stMeta         = get_submission_status_meta($sub['status']);
-$subYearLabel   = $sub['annual_year_label'] ?? null;
-$subIsCurYear   = !isset($sub['annual_year_is_current']) || $sub['annual_year_is_current'] === null || ((int)$sub['annual_year_is_current'] === 1);
+// Enforce strict department isolation for HODs
+if (!$isAdmin) {
+    $hodDeptId = (int)($currentUser['department_id'] ?? 0);
+    $subDeptId = (int)($sub['user_department_id'] ?? 0);
+    if ($hodDeptId <= 0 || $subDeptId !== $hodDeptId) {
+        http_response_code(403);
+        include __DIR__ . '/includes/header.php';
+        echo '<div class="container-fluid py-5"><div class="alert alert-danger shadow-sm">'
+            . '<h5 class="fw-bold mb-1"><i class="bi bi-shield-lock-fill me-2"></i>Access Denied</h5>'
+            . '<p class="mb-3">As Head of Department (HOD), you can only view and review submissions from Nodal Officers in your own department.</p>'
+            . '<a href="' . htmlspecialchars(base_url('hod-reviews.php')) . '" class="btn btn-outline-danger btn-sm">Back to Review Queue</a>'
+            . '</div></div>';
+        include __DIR__ . '/includes/footer.php';
+        exit;
+    }
+}
+
+$subCode      = format_submission_code((int)$sub['id']);
+$subYearLabel = $sub['annual_year_label'] ?? null;
+$subIsCurYear = !isset($sub['annual_year_is_current']) || $sub['annual_year_is_current'] === null || ((int)$sub['annual_year_is_current'] === 1);
+
+// Handle POST Actions (CSRF-Protected)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
+        redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Security token expired. Please refresh and try again.'));
+    }
+
+    $action  = trim($_POST['action']);
+    $remarks = trim($_POST['hod_remarks'] ?? '');
+    $now     = date('Y-m-d H:i:s');
+
+    if ($action === 'hod_approve_forward' || $action === 'hod_return_revision') {
+        if (!$isHod && !$isAdmin) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Unauthorized review action.'));
+        }
+        if (!$subIsCurYear) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous calendar year reports (' . ($subYearLabel ?? '') . ') are permanently read-only and cannot be reviewed or modified.'));
+        }
+        if (!in_array($sub['status'], ['pending_hod', 'submitted'], true)) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('This submission is not currently awaiting HOD review.'));
+        }
+
+        if ($action === 'hod_approve_forward') {
+            $db->prepare("
+                UPDATE form_submissions
+                SET status = 'forwarded_to_jdr',
+                    is_editable = 0,
+                    hod_reviewed_by = :hod_id,
+                    hod_reviewed_at = :reviewed_at,
+                    hod_remarks = :remarks,
+                    updated_at = :uat
+                WHERE id = :id
+            ")->execute([
+                ':hod_id'      => (int)$currentUser['id'],
+                ':reviewed_at' => $now,
+                ':remarks'     => $remarks !== '' ? $remarks : null,
+                ':uat'         => $now,
+                ':id'          => $submissionId,
+            ]);
+            redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission approved and forwarded to JDR Admin successfully.'));
+        } else {
+            if ($remarks === '') {
+                redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Please provide comments or remarks explaining what needs revision before returning to the Nodal Officer.'));
+            }
+            $db->prepare("
+                UPDATE form_submissions
+                SET status = 'returned_by_hod',
+                    is_editable = 1,
+                    hod_reviewed_by = :hod_id,
+                    hod_reviewed_at = :reviewed_at,
+                    hod_remarks = :remarks,
+                    updated_at = :uat
+                WHERE id = :id
+            ")->execute([
+                ':hod_id'      => (int)$currentUser['id'],
+                ':reviewed_at' => $now,
+                ':remarks'     => $remarks,
+                ':uat'         => $now,
+                ':id'          => $submissionId,
+            ]);
+            redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission returned to the Nodal Officer for revision with your remarks.'));
+        }
+    } elseif ($action === 'reopen_submission') {
+        if (!$isAdmin) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Only the JDR Administrator can reopen submissions directly.'));
+        }
+        if (!$subIsCurYear) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous calendar year reports (' . ($subYearLabel ?? '') . ') are permanently read-only and cannot be reopened.'));
+        }
+        $db->prepare("UPDATE form_submissions SET status = 'reopened', is_editable = 1, updated_at = :uat WHERE id = :id")
+           ->execute([':uat' => $now, ':id' => $submissionId]);
+        redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission reopened. The Nodal Officer can now edit and resubmit their response.'));
+    } elseif ($action === 'lock_submission') {
+        if (!$isAdmin) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Only the JDR Administrator can lock submissions directly.'));
+        }
+        if (!$subIsCurYear) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous calendar year reports are already permanently locked.'));
+        }
+        $db->prepare("UPDATE form_submissions SET status = 'forwarded_to_jdr', is_editable = 0, updated_at = :uat WHERE id = :id")
+           ->execute([':uat' => $now, ':id' => $submissionId]);
+        redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission locked against further edits.'));
+    }
+}
+
+$stMeta = get_submission_status_meta($sub['status']);
+$canHodReview = ($isHod && $subIsCurYear && in_array($sub['status'], ['pending_hod', 'submitted'], true));
+$backUrl = $isAdmin
+    ? base_url('module-submissions.php?module_id=' . (int)$sub['module_id'])
+    : base_url('hod-reviews.php');
+$backLabel = $isAdmin
+    ? 'Back to ' . $sub['module_name'] . ' Submissions'
+    : 'Back to HOD Review Queue';
 
 include __DIR__ . '/includes/header.php';
 ?>
@@ -69,8 +154,8 @@ include __DIR__ . '/includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4 pb-3 border-bottom">
         <div>
             <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                <a href="<?= base_url('module-submissions.php?module_id=' . $sub['module_id']) ?>" class="text-decoration-none text-secondary fs-8 fw-semibold">
-                    &larr; Back to <?= htmlspecialchars($sub['module_name']) ?> Submissions
+                <a href="<?= $backUrl ?>" class="text-decoration-none text-secondary fs-8 fw-semibold">
+                    &larr; <?= htmlspecialchars($backLabel) ?>
                 </a>
                 <span class="text-muted fs-8">/</span>
                 <span class="badge bg-light text-primary border font-monospace"><?= $subCode ?></span>
@@ -88,26 +173,28 @@ include __DIR__ . '/includes/header.php';
             </h2>
             <p class="text-muted mb-0">
                 <?= htmlspecialchars($sub['module_name']) ?> (<code><?= htmlspecialchars($sub['module_code']) ?></code>)
+                <?php if (!empty($sub['user_department_name'])): ?>
+                    &bull; <span class="text-dark fw-semibold"><?= htmlspecialchars($sub['user_department_name']) ?></span>
+                <?php endif; ?>
             </p>
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <!-- Reopen / Lock Toggle (Current Annual Year only) -->
             <?php if (!$subIsCurYear): ?>
                 <span class="badge bg-secondary-subtle text-secondary border p-2">
                     <i class="bi bi-archive-fill me-1"></i>Previous Year &mdash; Read-Only
                 </span>
-            <?php else: ?>
+            <?php elseif ($isAdmin): ?>
                 <form action="<?= base_url('submission-details.php?id=' . $submissionId) ?>" method="POST" class="d-inline">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                     <?php if ((int)$sub['is_editable'] === 0): ?>
                         <input type="hidden" name="action" value="reopen_submission">
-                        <button type="submit" class="btn btn-warning btn-sm fw-semibold" onclick="return confirm('Reopen this submission so the user can edit their responses?');">
+                        <button type="submit" class="btn btn-warning btn-sm fw-semibold" onclick="return confirm('Reopen this submission so the Nodal Officer can edit and resubmit?');">
                             <i class="bi bi-unlock-fill me-1"></i> Reopen for Editing
                         </button>
                     <?php else: ?>
                         <input type="hidden" name="action" value="lock_submission">
-                        <button type="submit" class="btn btn-outline-secondary btn-sm fw-semibold" onclick="return confirm('Lock this submission as final?');">
+                        <button type="submit" class="btn btn-outline-secondary btn-sm fw-semibold" onclick="return confirm('Lock this submission against further edits?');">
                             <i class="bi bi-lock-fill me-1"></i> Lock Submission
                         </button>
                     <?php endif; ?>
@@ -139,12 +226,12 @@ include __DIR__ . '/includes/header.php';
         <div class="card-body p-4">
             <div class="row g-3">
                 <div class="col-sm-6 col-lg-3">
-                    <div class="text-muted fs-8 text-uppercase fw-semibold">Submitted By</div>
+                    <div class="text-muted fs-8 text-uppercase fw-semibold">Nodal Officer</div>
                     <div class="fw-bold text-dark mt-1"><?= htmlspecialchars($sub['user_name']) ?></div>
-                    <div class="text-muted small"><?= htmlspecialchars($sub['user_designation'] ?? 'Staff Member') ?></div>
+                    <div class="text-muted small"><?= htmlspecialchars($sub['user_department_name'] ?? ($sub['user_designation'] ?? 'Nodal Officer')) ?></div>
                 </div>
                 <div class="col-sm-6 col-lg-3">
-                    <div class="text-muted fs-8 text-uppercase fw-semibold">Annual Reporting Year</div>
+                    <div class="text-muted fs-8 text-uppercase fw-semibold">Report Calendar Year</div>
                     <div class="fw-bold text-primary mt-1">
                         <?= $subYearLabel ? htmlspecialchars($subYearLabel) : '&mdash;' ?>
                     </div>
@@ -153,17 +240,17 @@ include __DIR__ . '/includes/header.php';
                     </div>
                 </div>
                 <div class="col-sm-6 col-lg-3">
-                    <div class="text-muted fs-8 text-uppercase fw-semibold">User Email &amp; Submitted</div>
+                    <div class="text-muted fs-8 text-uppercase fw-semibold">Email &amp; Submitted Date</div>
                     <div class="mt-1"><code><?= htmlspecialchars($sub['user_email']) ?></code></div>
                     <div class="text-muted fs-9 mt-1">
                         <?= !empty($sub['submitted_at']) ? format_datetime($sub['submitted_at']) : '<span class="fst-italic">Not finalized yet</span>' ?>
                     </div>
                 </div>
                 <div class="col-sm-6 col-lg-3">
-                    <div class="text-muted fs-8 text-uppercase fw-semibold">Last Updated</div>
-                    <div class="fw-semibold text-dark mt-1"><?= format_datetime($sub['updated_at']) ?></div>
+                    <div class="text-muted fs-8 text-uppercase fw-semibold">Workflow &amp; Editing</div>
+                    <div class="fw-semibold text-dark mt-1"><?= $stMeta['label'] ?></div>
                     <div class="text-muted fs-9">
-                        User Editing:
+                        Nodal Officer Editing:
                         <?php if (!$subIsCurYear): ?>
                             <span class="text-secondary fw-semibold">Locked (Previous Year)</span>
                         <?php elseif ((int)$sub['is_editable'] === 1): ?>
@@ -176,6 +263,75 @@ include __DIR__ . '/includes/header.php';
             </div>
         </div>
     </div>
+
+    <!-- HOD Review Decision Panel (Shown to HOD when submission is awaiting review in current year) -->
+    <?php if ($canHodReview): ?>
+        <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 border-warning">
+            <div class="card-header bg-white py-3">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-clipboard2-check-fill text-warning-emphasis me-2"></i>HOD Review Decision
+                </h6>
+            </div>
+            <div class="card-body p-4">
+                <p class="text-muted small mb-3">
+                    Review the submitted responses below. You may <strong>Approve &amp; Forward to JDR</strong> (optional remarks) or <strong>Return for Revision</strong> (remarks are required so the Nodal Officer knows what to update).
+                </p>
+                <form action="<?= base_url('submission-details.php?id=' . $submissionId) ?>" method="POST" id="hod-review-form">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                    <div class="mb-3">
+                        <label for="hod-remarks-input" class="form-label fw-semibold small text-secondary text-uppercase">Comments / Remarks</label>
+                        <textarea class="form-control" name="hod_remarks" id="hod-remarks-input" rows="3" placeholder="Enter approval note or specific revision feedback for the Nodal Officer..."></textarea>
+                        <div class="form-text">Optional when approving &amp; forwarding to JDR. <strong>Required</strong> when returning for revision.</div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="submit" name="action" value="hod_approve_forward" class="btn btn-success fw-semibold px-4" onclick="return confirm('Approve this submission and forward it to JDR Admin? It will be locked against further edits.');">
+                            <i class="bi bi-check2-all me-1"></i> Approve &amp; Forward to JDR
+                        </button>
+                        <button type="submit" name="action" value="hod_return_revision" class="btn btn-danger fw-semibold px-4" onclick="const r = document.getElementById('hod-remarks-input').value.trim(); if (!r) { alert('Please enter remarks explaining the required revisions before returning.'); document.getElementById('hod-remarks-input').focus(); return false; } return confirm('Return this submission to the Nodal Officer for revision?');">
+                            <i class="bi bi-arrow-counterclockwise me-1"></i> Return for Revision
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <!-- HOD Review & Approval Trail Card -->
+    <?php if (!empty($sub['hod_reviewed_at']) || !empty($sub['hod_remarks']) || $sub['status'] === 'forwarded_to_jdr' || $sub['status'] === 'returned_by_hod'): ?>
+        <?php
+            $trailBorder = $sub['status'] === 'forwarded_to_jdr' ? 'border-success' : ($sub['status'] === 'returned_by_hod' ? 'border-danger' : 'border-info');
+        ?>
+        <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 <?= $trailBorder ?>">
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-chat-square-quote-fill text-primary me-2"></i>HOD Review &amp; Approval Trail
+                </h6>
+                <span class="badge <?= $stMeta['badge'] ?>">
+                    <i class="bi <?= $stMeta['icon'] ?> me-1"></i><?= $stMeta['label'] ?>
+                </span>
+            </div>
+            <div class="card-body p-4">
+                <div class="row g-3 align-items-start">
+                    <div class="col-md-4">
+                        <div class="text-muted fs-8 text-uppercase fw-semibold">Reviewed By (HOD)</div>
+                        <div class="fw-bold text-dark mt-1"><?= htmlspecialchars($sub['hod_reviewer_name'] ?? 'Department HOD') ?></div>
+                        <?php if (!empty($sub['hod_reviewer_email'])): ?>
+                            <div class="text-muted fs-9"><code><?= htmlspecialchars($sub['hod_reviewer_email']) ?></code></div>
+                        <?php endif; ?>
+                        <?php if (!empty($sub['hod_reviewed_at'])): ?>
+                            <div class="text-muted fs-9 mt-1"><i class="bi bi-clock me-1"></i><?= format_datetime($sub['hod_reviewed_at']) ?></div>
+                        <?php endif; ?>
+                    </div>
+                    <div class="col-md-8">
+                        <div class="text-muted fs-8 text-uppercase fw-semibold">Remarks / Comments</div>
+                        <div class="mt-1 p-3 bg-light rounded border text-dark">
+                            <?= !empty($sub['hod_remarks']) ? nl2br(htmlspecialchars($sub['hod_remarks'])) : '<span class="text-muted fst-italic">No remarks provided.</span>' ?>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
 
     <!-- Submitted Field Responses -->
     <div class="card border-0 shadow-sm rounded-3">

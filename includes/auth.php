@@ -19,8 +19,31 @@ function is_logged_in(): bool {
     return isset($_SESSION['user_id']) && !empty($_SESSION['user_id']);
 }
 
+function get_role_label(string $role): string {
+    switch ($role) {
+        case ROLE_JDR:
+            return 'JDR (Administrator)';
+        case ROLE_HOD:
+            return 'HOD (Head of Department)';
+        case ROLE_NODAL:
+        case ROLE_USER:
+        default:
+            return 'Nodal Officer';
+    }
+}
+
 function is_admin(): bool {
     return is_logged_in() && ($_SESSION['user_role'] ?? '') === ROLE_JDR;
+}
+
+function is_hod(): bool {
+    return is_logged_in() && ($_SESSION['user_role'] ?? '') === ROLE_HOD;
+}
+
+function is_nodal_officer(): bool {
+    if (!is_logged_in()) return false;
+    $r = $_SESSION['user_role'] ?? '';
+    return ($r === ROLE_NODAL || $r === ROLE_USER);
 }
 
 function get_current_user_data(bool $forceRefresh = false): ?array {
@@ -60,7 +83,7 @@ function get_current_user_data(bool $forceRefresh = false): ?array {
                 'email'           => $row['email'],
                 'full_name'       => $row['full_name'],
                 'role'            => $row['role'],
-                'role_title'      => ($row['role'] === ROLE_JDR) ? 'JDR (Administrator)' : 'User / Staff',
+                'role_title'      => get_role_label($row['role']),
                 'designation'     => $row['designation'] ?? '',
                 'department_id'   => !empty($row['department_id']) ? (int)$row['department_id'] : null,
                 'department'      => $deptDisplay,
@@ -76,12 +99,13 @@ function get_current_user_data(bool $forceRefresh = false): ?array {
         }
     }
 
+    $sessRole = $_SESSION['user_role'] ?? ROLE_NODAL;
     return [
         'id'              => $userId,
         'email'           => $_SESSION['user_email'] ?? '',
         'full_name'       => $_SESSION['user_name'] ?? 'User',
-        'role'            => $_SESSION['user_role'] ?? ROLE_USER,
-        'role_title'      => (($_SESSION['user_role'] ?? '') === ROLE_JDR) ? 'JDR (Administrator)' : 'User / Staff',
+        'role'            => $sessRole,
+        'role_title'      => get_role_label($sessRole),
         'designation'     => $_SESSION['user_designation'] ?? '',
         'department_id'   => $_SESSION['user_department_id'] ?? null,
         'department'      => $_SESSION['user_department'] ?? '',
@@ -109,6 +133,22 @@ function require_admin(): void {
         echo '<div class="container py-5"><div class="alert alert-danger shadow-sm">
                 <h4 class="alert-heading"><i class="bi bi-shield-lock-fill me-2"></i>Access Restricted</h4>
                 <p>Only the JDR Administrator can access this management section.</p>
+                <hr>
+                <a href="' . base_url('dashboard.php') . '" class="btn btn-primary"><i class="bi bi-arrow-left me-1"></i>Return to Dashboard</a>
+              </div></div>';
+        include __DIR__ . '/footer.php';
+        exit;
+    }
+}
+
+function require_hod_or_admin(): void {
+    require_login();
+    if (!is_admin() && !is_hod()) {
+        http_response_code(403);
+        include __DIR__ . '/header.php';
+        echo '<div class="container py-5"><div class="alert alert-danger shadow-sm">
+                <h4 class="alert-heading"><i class="bi bi-shield-lock-fill me-2"></i>Access Restricted</h4>
+                <p>Only a Head of Department (HOD) or JDR Administrator can access the review panel.</p>
                 <hr>
                 <a href="' . base_url('dashboard.php') . '" class="btn btn-primary"><i class="bi bi-arrow-left me-1"></i>Return to Dashboard</a>
               </div></div>';

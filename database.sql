@@ -51,10 +51,10 @@ CREATE TABLE departments (
     updated_at DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 3. Users Table (JDR is Administrator; Users belong to a Department)
+-- 3. Users Table (JDR Admin, HOD, and Nodal Officers belong to a Department)
 CREATE TABLE users (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    role ENUM('JDR', 'USER') NOT NULL DEFAULT 'USER',
+    role ENUM('JDR', 'HOD', 'NODAL_OFFICER', 'USER') NOT NULL DEFAULT 'NODAL_OFFICER',
     full_name VARCHAR(150) NOT NULL,
     email VARCHAR(150) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
@@ -144,16 +144,19 @@ CREATE TABLE form_fields (
     CONSTRAINT fk_ff_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Form Submissions (User responses per module/form/annual year)
+-- 6. Form Submissions (User responses per module/form/calendar year with HOD review trail)
 CREATE TABLE form_submissions (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     form_id INT UNSIGNED NOT NULL,
     module_id INT UNSIGNED NOT NULL,
     user_id INT UNSIGNED NOT NULL,
     annual_year_id INT UNSIGNED NULL,
-    status ENUM('draft', 'submitted', 'reopened') NOT NULL DEFAULT 'draft',
+    status ENUM('draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'submitted', 'reopened') NOT NULL DEFAULT 'draft',
     is_editable TINYINT(1) NOT NULL DEFAULT 1,
     submitted_at DATETIME NULL,
+    hod_reviewed_by INT UNSIGNED NULL,
+    hod_reviewed_at DATETIME NULL,
+    hod_remarks TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_fs_module (module_id),
@@ -201,12 +204,14 @@ SET FOREIGN_KEY_CHECKS = 1;
 
 INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES
 ('departments_initialized', '1', NOW()),
-('annual_years_initialized', '1', NOW());
+('annual_years_initialized', '1', NOW()),
+('roles_nodal_hod_v1', '1', NOW()),
+('calendar_years_v1', '1', NOW());
 
 INSERT INTO annual_years (id, year_label, start_date, end_date, is_current, is_active) VALUES
-(1, '2024-2025', '2024-04-01', '2025-03-31', 0, 1),
-(2, '2025-2026', '2025-04-01', '2026-03-31', 0, 1),
-(3, '2026-2027', '2026-04-01', '2027-03-31', 1, 1);
+(1, '2024', '2024-01-01', '2024-12-31', 0, 1),
+(2, '2025', '2025-01-01', '2025-12-31', 0, 1),
+(3, '2026', '2026-01-01', '2026-12-31', 1, 1);
 
 INSERT INTO departments (id, name, code, description) VALUES
 (1, 'Computer Science & Engineering', 'DEPT_CSE', 'Computing systems, AI, and software engineering.'),
@@ -216,9 +221,9 @@ INSERT INTO departments (id, name, code, description) VALUES
 
 INSERT INTO users (id, role, full_name, email, password_hash, designation, department_id, department) VALUES
 (1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Joint Director of Research (Admin)', 4, 'Directorate of Research'),
-(2, 'USER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Associate Professor (Computer Science)', 1, 'Computer Science & Engineering'),
-(3, 'USER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Professor (Mechanical Engineering)', 2, 'Mechanical Engineering'),
-(4, 'USER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Senior Research Scientist', 3, 'Applied Research & Sciences');
+(2, 'NODAL_OFFICER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Computer Science)', 1, 'Computer Science & Engineering'),
+(3, 'NODAL_OFFICER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Mechanical Engineering)', 2, 'Mechanical Engineering'),
+(4, 'NODAL_OFFICER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Applied Research)', 3, 'Applied Research & Sciences');
 
 INSERT INTO modules (id, code, name, description, icon) VALUES
 (1, 'MOD_REPORTS', 'Institutional Introduction & Overview', 'Executive summary, leadership statement, and vision narrative.', 'bi-journal-richtext'),
@@ -244,7 +249,7 @@ INSERT INTO form_fields (id, form_id, field_type, field_label, field_name, place
 (2, 1, 'instructions', 'Please provide a comprehensive narrative describing the academic achievements, milestones, and strategic trajectory for the reporting period.', 'inst_intro_1', NULL, NULL, NULL, NULL, 0, 2, 1),
 (3, 1, 'richtext', 'Executive Narrative & Leadership Vision', 'exec_narrative', 'Draft your comprehensive leadership narrative here...', 'Supports formatted paragraphs, bullet lists, and tables.', NULL, NULL, 1, 3, 1),
 (4, 1, 'heading', '2.0 Academic Period Metadata', 'head_intro_2', NULL, NULL, NULL, NULL, 0, 4, 1),
-(5, 1, 'text', 'Reporting Academic Year', 'academic_year', 'e.g. 2024-2025', 'Enter the official academic cycle.', NULL, '2024-2025', 1, 5, 1),
+(5, 1, 'text', 'Reporting Calendar Year', 'academic_year', 'e.g. 2026', 'Enter the single calendar reporting year.', NULL, '2026', 1, 5, 1),
 (6, 1, 'date', 'Submission / Clearance Date', 'submission_date', NULL, NULL, NULL, NULL, 0, 6, 1),
 
 (7, 2, 'heading', '1.0 Publication / Patent Submission', 'head_res_1', NULL, NULL, NULL, NULL, 0, 1, 1),
@@ -257,9 +262,9 @@ INSERT INTO form_fields (id, form_id, field_type, field_label, field_name, place
 (14, 2, 'richtext', 'Abstract & Research Significance', 'abstract_text', 'Provide a detailed summary of the research methodology and findings...', NULL, NULL, NULL, 1, 8, 1);
 
 INSERT INTO form_submissions (id, form_id, module_id, user_id, annual_year_id, status, is_editable, submitted_at, created_at, updated_at) VALUES
-(1, 1, 1, 2, 3, 'submitted', 0, NOW(), NOW(), NOW());
+(1, 1, 1, 2, 3, 'forwarded_to_jdr', 0, NOW(), NOW(), NOW());
 
 INSERT INTO form_submission_values (submission_id, field_id, field_value) VALUES
-(1, 3, '<p>The academic year 2024–2025 witnessed remarkable growth across interdisciplinary computing and clean technologies. Departmental research funding reached all-time milestones with 12 international collaborations.</p>'),
-(1, 5, '2024-2025'),
-(1, 6, '2025-05-15');
+(1, 3, '<p>Calendar year 2026 witnessed remarkable growth across interdisciplinary computing and clean technologies. Departmental research funding reached all-time milestones with 12 international collaborations.</p>'),
+(1, 5, '2026'),
+(1, 6, '2026-05-15');

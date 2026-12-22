@@ -51,8 +51,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $approvalStatus = 'approved';
             $isActive       = 1;
         } else {
-            if (!in_array($role, [ROLE_JDR, ROLE_USER], true)) {
-                $role = ROLE_USER;
+            $role = strtoupper($role);
+            if ($role === ROLE_USER) {
+                $role = ROLE_NODAL;
+            }
+            if (!in_array($role, [ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+                $role = ROLE_NODAL;
             }
             if (!in_array($approvalStatus, ['pending', 'approved', 'rejected'], true)) {
                 $approvalStatus = 'approved';
@@ -67,8 +71,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Full Name and Email Address are required.';
         } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $error = 'Please enter a valid email address.';
-        } elseif ($role === ROLE_USER && !$selectedDept) {
-            $error = 'Please select a Department for this user.';
+        } elseif (in_array($role, [ROLE_HOD, ROLE_NODAL], true) && !$selectedDept) {
+            $error = 'Please select a Department for Nodal Officers and Heads of Department (HOD).';
         } elseif ($newPassword !== '' && strlen($newPassword) < 6) {
             $error = 'New password must be at least 6 characters long.';
         } elseif ($newPassword !== '' && $newPassword !== $confirmPass) {
@@ -264,9 +268,16 @@ include __DIR__ . '/includes/header.php';
                                     <input type="hidden" name="role" value="JDR">
                                     <div class="form-text">You cannot demote your own active JDR Admin account.</div>
                                 <?php else: ?>
+                                    <?php
+                                        $selectedRole = strtoupper($_POST['role'] ?? ($targetUser['role'] ?? ROLE_NODAL));
+                                        if ($selectedRole === ROLE_USER) {
+                                            $selectedRole = ROLE_NODAL;
+                                        }
+                                    ?>
                                     <select class="form-select" name="role">
-                                        <option value="USER" <?= (($targetUser['role'] ?? 'USER') === 'USER') ? 'selected' : '' ?>>Standard User (Assigned Modules Only)</option>
-                                        <option value="JDR" <?= (($targetUser['role'] ?? '') === 'JDR') ? 'selected' : '' ?>>JDR (Administrator)</option>
+                                        <option value="NODAL_OFFICER" <?= ($selectedRole === ROLE_NODAL) ? 'selected' : '' ?>>Nodal Officer (Fills &amp; Submits Dept Modules)</option>
+                                        <option value="HOD" <?= ($selectedRole === ROLE_HOD) ? 'selected' : '' ?>>HOD (Head of Department — Reviews &amp; Forwards)</option>
+                                        <option value="JDR" <?= ($selectedRole === ROLE_JDR) ? 'selected' : '' ?>>JDR (Administrator)</option>
                                     </select>
                                 <?php endif; ?>
                             </div>
