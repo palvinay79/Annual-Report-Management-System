@@ -189,22 +189,22 @@ $csrfToken = get_csrf_token();
                                 <div class="row g-2">
                                     <div class="col-sm-6">
                                         <input type="radio" class="btn-check" name="role" id="role-nodal" value="NODAL_OFFICER" <?= ($formData['role'] === ROLE_NODAL) ? 'checked' : '' ?> required>
-                                        <label class="btn btn-outline-primary w-100 h-100 text-start p-3 rounded-3" for="role-nodal">
+                                        <label class="arms-role-option" for="role-nodal">
                                             <div class="d-flex align-items-center gap-2 fw-bold mb-1">
-                                                <i class="bi bi-person-workspace fs-5"></i>
+                                                <i class="bi bi-person-workspace fs-5 arms-role-icon"></i>
                                                 <span>Nodal Officer</span>
                                             </div>
-                                            <div class="small fw-normal opacity-75">Fill &amp; submit department modules for HOD review</div>
+                                            <div class="small fw-normal arms-role-desc">Fill &amp; submit department modules for HOD review</div>
                                         </label>
                                     </div>
                                     <div class="col-sm-6">
                                         <input type="radio" class="btn-check" name="role" id="role-hod" value="HOD" <?= ($formData['role'] === ROLE_HOD) ? 'checked' : '' ?> required>
-                                        <label class="btn btn-outline-info w-100 h-100 text-start p-3 rounded-3" for="role-hod">
+                                        <label class="arms-role-option" for="role-hod">
                                             <div class="d-flex align-items-center gap-2 fw-bold mb-1">
-                                                <i class="bi bi-person-badge-fill fs-5"></i>
+                                                <i class="bi bi-person-badge-fill fs-5 arms-role-icon"></i>
                                                 <span>HOD (Dept Head)</span>
                                             </div>
-                                            <div class="small fw-normal opacity-75">Review, return with remarks, or forward to JDR</div>
+                                            <div class="small fw-normal arms-role-desc">Review, return with remarks, or forward to JDR</div>
                                         </label>
                                     </div>
                                 </div>
