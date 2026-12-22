@@ -780,9 +780,10 @@ function initSqliteSchema(PDO $pdo): void {
         $pdo->exec("
         INSERT OR IGNORE INTO users (id, role, full_name, email, password_hash, designation) VALUES 
         (1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '{$passHash}', 'Joint Director of Research (Admin)'),
-        (2, 'USER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '{$passHash}', 'Associate Professor (Computer Science)'),
-        (3, 'USER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '{$passHash}', 'Professor (Mechanical Engineering)'),
-        (4, 'USER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '{$passHash}', 'Senior Research Scientist');
+        (2, 'NODAL_OFFICER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '{$passHash}', 'Associate Professor (Computer Science)'),
+        (3, 'NODAL_OFFICER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '{$passHash}', 'Professor (Mechanical Engineering)'),
+        (4, 'NODAL_OFFICER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '{$passHash}', 'Senior Research Scientist'),
+        (5, 'HOD', 'Dr. Sunita Verma', 'hod.cse@iast.ac.in', '{$passHash}', 'Head of Department (Computer Science)');
 
         INSERT OR IGNORE INTO modules (id, code, name, description, icon) VALUES 
         (1, 'MOD_REPORTS', 'Institutional Introduction & Overview', 'Executive summary, leadership statement, and vision narrative.', 'bi-journal-richtext'),

@@ -223,7 +223,8 @@ INSERT INTO users (id, role, full_name, email, password_hash, designation, depar
 (1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Joint Director of Research (Admin)', 4, 'Directorate of Research'),
 (2, 'NODAL_OFFICER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Computer Science)', 1, 'Computer Science & Engineering'),
 (3, 'NODAL_OFFICER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Mechanical Engineering)', 2, 'Mechanical Engineering'),
-(4, 'NODAL_OFFICER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Applied Research)', 3, 'Applied Research & Sciences');
+(4, 'NODAL_OFFICER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Applied Research)', 3, 'Applied Research & Sciences'),
+(5, 'HOD', 'Dr. Sunita Verma', 'hod.cse@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Head of Department (Computer Science)', 1, 'Computer Science & Engineering');
 
 INSERT INTO modules (id, code, name, description, icon) VALUES
 (1, 'MOD_REPORTS', 'Institutional Introduction & Overview', 'Executive summary, leadership statement, and vision narrative.', 'bi-journal-richtext'),

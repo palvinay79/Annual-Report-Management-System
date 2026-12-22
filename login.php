@@ -156,6 +156,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <span class="fs-9 text-primary fw-semibold">Admin &rarr;</span>
                         </button>
 
+                        <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="hod.cse@iast.ac.in">
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="badge arms-badge-hod">HOD</span>
+                                <span class="fw-semibold text-dark small">Dr. Sunita Verma</span>
+                            </div>
+                            <span class="fs-9 text-primary fw-semibold">Dept Head (CSE) &rarr;</span>
+                        </button>
+
                         <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="ananya@iast.ac.in">
                             <div class="d-flex align-items-center gap-2">
                                 <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">NODAL</span>
