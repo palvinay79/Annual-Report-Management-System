@@ -347,13 +347,14 @@ include __DIR__ . '/includes/header.php';
                 </div>
                 <form action="<?= base_url('submission-details.php?id=' . $submissionId) ?>" method="POST" id="hod-review-form">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                    <input type="hidden" name="action" id="hod-action-input" value="">
                     <div class="mb-3">
                         <label for="hod-remarks-input" class="form-label fw-semibold small text-secondary text-uppercase">Comments / Remarks</label>
                         <textarea class="form-control" name="hod_remarks" id="hod-remarks-input" rows="3" placeholder="Enter approval note or specific revision feedback for the Nodal Officer..."></textarea>
                         <div class="form-text">Optional when approving &amp; forwarding to JDR Incharge. <strong>Required</strong> when returning for revision.</div>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
-                        <button type="submit" name="action" value="hod_approve_forward" class="btn btn-success fw-semibold px-4">
+                        <button type="submit" name="action" value="hod_approve_forward" class="btn btn-success fw-semibold px-4" id="btn-hod-approve">
                             <i class="bi bi-check2-all me-1"></i> Approve &amp; Forward to JDR Incharge
                         </button>
                         <button type="submit" name="action" value="hod_return_revision" class="btn btn-danger fw-semibold px-4" id="btn-hod-return">
@@ -387,13 +388,14 @@ include __DIR__ . '/includes/header.php';
                 </div>
                 <form action="<?= base_url('submission-details.php?id=' . $submissionId) ?>" method="POST" id="jdr-review-form">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                    <input type="hidden" name="action" id="jdr-action-input" value="">
                     <div class="mb-3">
                         <label for="jdr-remarks-input" class="form-label fw-semibold small text-secondary text-uppercase">JDR Incharge Remarks / Comments</label>
                         <textarea class="form-control" name="jdr_remarks" id="jdr-remarks-input" rows="3" placeholder="Enter final approval note or required revisions for the Nodal Officer and HOD / Incharge..."></textarea>
                         <div class="form-text">Optional when approving. <strong>Required</strong> when returning for revision.</div>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
-                        <button type="submit" name="action" value="jdr_approve" class="btn btn-success fw-semibold px-4">
+                        <button type="submit" name="action" value="jdr_approve" class="btn btn-success fw-semibold px-4" id="btn-jdr-approve">
                             <i class="bi bi-patch-check-fill me-1"></i> Approve (Final)
                         </button>
                         <button type="submit" name="action" value="jdr_return_revision" class="btn btn-danger fw-semibold px-4" id="btn-jdr-return">
@@ -561,37 +563,160 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<!-- Confirmation Popup Modal for HOD / JDR Review Actions -->
+<div class="modal fade" id="reviewConfirmModal" tabindex="-1" aria-labelledby="reviewConfirmTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header text-white" id="reviewConfirmHeader">
+                <h5 class="modal-title fw-bold" id="reviewConfirmTitle">
+                    <i class="bi bi-question-circle-fill me-2" id="reviewConfirmIcon"></i><span id="reviewConfirmTitleText">Confirm Action</span>
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="mb-3 text-dark" id="reviewConfirmMessage"></p>
+                <div class="p-3 bg-light rounded border small d-none" id="reviewConfirmRemarksWrap">
+                    <div class="fw-semibold text-secondary text-uppercase fs-9 mb-1" id="reviewConfirmRemarksLabel">Remarks</div>
+                    <div class="text-dark" id="reviewConfirmRemarksText" style="white-space: pre-wrap;"></div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn fw-semibold px-4" id="reviewConfirmSubmitBtn">Confirm</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    const hodReturnBtn = document.getElementById('btn-hod-return');
-    const hodInput = document.getElementById('hod-remarks-input');
-    const hodErr = document.getElementById('hod-remarks-error');
-    if (hodReturnBtn && hodInput && hodErr) {
-        hodReturnBtn.addEventListener('click', function (e) {
-            if (!hodInput.value.trim()) {
-                e.preventDefault();
-                hodErr.classList.remove('d-none');
-                hodInput.focus();
-            } else {
-                hodErr.classList.add('d-none');
+    const modalEl = document.getElementById('reviewConfirmModal');
+    const confirmModal = modalEl ? new bootstrap.Modal(modalEl) : null;
+    const headerEl = document.getElementById('reviewConfirmHeader');
+    const iconEl = document.getElementById('reviewConfirmIcon');
+    const titleEl = document.getElementById('reviewConfirmTitleText');
+    const msgEl = document.getElementById('reviewConfirmMessage');
+    const remarksWrap = document.getElementById('reviewConfirmRemarksWrap');
+    const remarksLabel = document.getElementById('reviewConfirmRemarksLabel');
+    const remarksText = document.getElementById('reviewConfirmRemarksText');
+    const confirmBtn = document.getElementById('reviewConfirmSubmitBtn');
+
+    let pendingSubmit = null;
+
+    function openConfirmModal(opts) {
+        if (!confirmModal) {
+            opts.onConfirm();
+            return;
+        }
+        headerEl.className = 'modal-header text-white ' + (opts.variant === 'danger' ? 'bg-danger' : 'bg-success');
+        iconEl.className = 'bi me-2 ' + (opts.variant === 'danger' ? 'bi-arrow-counterclockwise' : 'bi-check2-circle');
+        titleEl.textContent = opts.title;
+        msgEl.textContent = opts.message;
+
+        if (opts.remarks && opts.remarks.trim() !== '') {
+            remarksLabel.textContent = opts.remarksLabel || 'Remarks';
+            remarksText.textContent = opts.remarks.trim();
+            remarksWrap.classList.remove('d-none');
+        } else {
+            remarksWrap.classList.add('d-none');
+        }
+
+        confirmBtn.className = 'btn fw-semibold px-4 ' + (opts.variant === 'danger' ? 'btn-danger' : 'btn-success');
+        confirmBtn.textContent = opts.confirmLabel;
+        pendingSubmit = opts.onConfirm;
+        confirmModal.show();
+    }
+
+    if (confirmBtn) {
+        confirmBtn.addEventListener('click', function () {
+            if (typeof pendingSubmit === 'function') {
+                const fn = pendingSubmit;
+                pendingSubmit = null;
+                confirmBtn.disabled = true;
+                fn();
             }
         });
     }
 
-    const jdrReturnBtn = document.getElementById('btn-jdr-return');
-    const jdrInput = document.getElementById('jdr-remarks-input');
-    const jdrErr = document.getElementById('jdr-remarks-error');
-    if (jdrReturnBtn && jdrInput && jdrErr) {
-        jdrReturnBtn.addEventListener('click', function (e) {
-            if (!jdrInput.value.trim()) {
-                e.preventDefault();
-                jdrErr.classList.remove('d-none');
-                jdrInput.focus();
-            } else {
-                jdrErr.classList.add('d-none');
+    function wireDecisionButton(btnId, formId, actionInputId, actionValue, remarksInputId, errId, requireRemarks, modalOpts) {
+        const btn = document.getElementById(btnId);
+        const form = document.getElementById(formId);
+        const actionInput = document.getElementById(actionInputId);
+        const remarksInput = document.getElementById(remarksInputId);
+        const errBox = document.getElementById(errId);
+        if (!btn || !form || !actionInput || !remarksInput) return;
+
+        btn.addEventListener('click', function (e) {
+            e.preventDefault();
+            const remarks = remarksInput.value.trim();
+            if (requireRemarks && !remarks) {
+                if (errBox) {
+                    errBox.classList.remove('d-none');
+                    errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                remarksInput.focus();
+                return;
             }
+            if (errBox) errBox.classList.add('d-none');
+
+            openConfirmModal({
+                ...modalOpts,
+                remarks: remarks,
+                onConfirm: function () {
+                    actionInput.value = actionValue;
+                    form.submit();
+                }
+            });
         });
     }
+
+    // HOD / Incharge review buttons
+    wireDecisionButton(
+        'btn-hod-approve', 'hod-review-form', 'hod-action-input', 'hod_approve_forward',
+        'hod-remarks-input', 'hod-remarks-error', false,
+        {
+            variant: 'success',
+            title: 'Confirm Approve & Forward to JDR',
+            message: 'Are you sure you want to approve this submission and forward it to the JDR Incharge for final approval?',
+            remarksLabel: 'HOD / Incharge Remarks',
+            confirmLabel: 'Yes, Approve & Forward'
+        }
+    );
+    wireDecisionButton(
+        'btn-hod-return', 'hod-review-form', 'hod-action-input', 'hod_return_revision',
+        'hod-remarks-input', 'hod-remarks-error', true,
+        {
+            variant: 'danger',
+            title: 'Confirm Return for Revision',
+            message: 'Are you sure you want to return this submission to the Nodal Officer for revision? Editing will be unlocked with your remarks visible.',
+            remarksLabel: 'HOD / Incharge Revision Remarks',
+            confirmLabel: 'Yes, Return for Revision'
+        }
+    );
+
+    // JDR Incharge final decision buttons
+    wireDecisionButton(
+        'btn-jdr-approve', 'jdr-review-form', 'jdr-action-input', 'jdr_approve',
+        'jdr-remarks-input', 'jdr-remarks-error', false,
+        {
+            variant: 'success',
+            title: 'Confirm Final JDR Approval',
+            message: 'Are you sure you want to grant final JDR approval? Editing will be locked and the approved status will be shown to the Nodal Officer and HOD / Incharge.',
+            remarksLabel: 'JDR Incharge Approval Remarks',
+            confirmLabel: 'Yes, Approve (Final)'
+        }
+    );
+    wireDecisionButton(
+        'btn-jdr-return', 'jdr-review-form', 'jdr-action-input', 'jdr_return_revision',
+        'jdr-remarks-input', 'jdr-remarks-error', true,
+        {
+            variant: 'danger',
+            title: 'Confirm Return for Revision (JDR)',
+            message: 'Are you sure you want to return this submission for revision? Editing will be unlocked and your remarks will be shown to both the Nodal Officer and HOD / Incharge.',
+            remarksLabel: 'JDR Incharge Revision Remarks',
+            confirmLabel: 'Yes, Return for Revision'
+        }
+    );
 });
 </script>
 
