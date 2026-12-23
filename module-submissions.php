@@ -97,8 +97,9 @@ $where = ['1=1'];
 $params = [];
 
 if ($moduleId > 0) {
-    $where[] = 's.module_id = :mid';
+    $where[] = '(s.module_id = :mid OR m.parent_id = :mid2)';
     $params[':mid'] = $moduleId;
+    $params[':mid2'] = $moduleId;
 }
 
 if ($departmentId > 0) {
@@ -141,7 +142,8 @@ $sql = "
     SELECT s.*,
            u.full_name AS user_name, u.email AS user_email, u.designation AS user_desig, u.department_id AS user_dept_id,
            d.name AS department_name, d.code AS department_code,
-           m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
+           m.name AS module_name, m.code AS module_code, m.icon AS module_icon, m.parent_id AS module_parent_id,
+           pm.name AS parent_module_name,
            ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current,
            hod.full_name AS hod_reviewer_name,
            jdr.full_name AS jdr_reviewer_name
@@ -149,6 +151,7 @@ $sql = "
     JOIN users u ON s.user_id = u.id
     LEFT JOIN departments d ON d.id = u.department_id
     JOIN modules m ON s.module_id = m.id
+    LEFT JOIN modules pm ON pm.id = m.parent_id
     LEFT JOIN annual_years ay ON s.annual_year_id = ay.id
     LEFT JOIN users hod ON hod.id = s.hod_reviewed_by
     LEFT JOIN users jdr ON jdr.id = s.jdr_reviewed_by
@@ -169,6 +172,7 @@ foreach ($submissions as $s) {
         $groupedByModule[$mKey] = [
             'id'           => $mKey,
             'name'         => $s['module_name'],
+            'parent_name'  => $s['parent_module_name'] ?? '',
             'code'         => $s['module_code'],
             'icon'         => $s['module_icon'] ?: 'bi-box-seam',
             'depts'        => [],
@@ -206,11 +210,20 @@ foreach ($submissions as $s) {
         $groupedByDept[$dKey]['pending']++;
     }
 }
-uasort($groupedByModule, static fn($a, $b) => strcasecmp($a['name'], $b['name']));
+uasort($groupedByModule, static function ($a, $b) {
+    $pa = $a['parent_name'] !== '' ? $a['parent_name'] : $a['name'];
+    $pb = $b['parent_name'] !== '' ? $b['parent_name'] : $b['name'];
+    $cmp = strcasecmp($pa, $pb);
+    if ($cmp !== 0) return $cmp;
+    $sa = $a['parent_name'] !== '' ? 1 : 0;
+    $sb = $b['parent_name'] !== '' ? 1 : 0;
+    if ($sa !== $sb) return $sa <=> $sb;
+    return strcasecmp($a['name'], $b['name']);
+});
 uasort($groupedByDept, static fn($a, $b) => strcasecmp($a['name'], $b['name']));
 
-// Fetch all modules, departments, and annual years for filter dropdowns
-$allModules     = $db->query("SELECT id, name, code FROM modules ORDER BY name ASC")->fetchAll();
+// Fetch all modules (ordered by parent/child), departments, and annual years for filter dropdowns
+$allModules     = get_modules_with_parent(false);
 $allDepartments = $db->query("SELECT id, name, is_active FROM departments ORDER BY name ASC")->fetchAll();
 $allYears       = get_all_annual_years(false);
 
@@ -297,12 +310,12 @@ include __DIR__ . '/includes/header.php';
             <form method="GET" action="<?= base_url('module-submissions.php') ?>" class="row g-2 align-items-end">
                 <input type="hidden" name="view" value="<?= htmlspecialchars($viewMode) ?>">
                 <div class="col-md-3 col-lg-2">
-                    <label class="form-label fs-8 fw-semibold text-muted mb-1">Module</label>
+                    <label class="form-label fs-8 fw-semibold text-muted mb-1">Module / Sub-Module</label>
                     <select class="form-select form-select-sm" name="module_id">
                         <option value="0">All Modules</option>
                         <?php foreach ($allModules as $am): ?>
                             <option value="<?= (int)$am['id'] ?>" <?= $moduleId === (int)$am['id'] ? 'selected' : '' ?>>
-                                <?= htmlspecialchars($am['name']) ?>
+                                <?= !empty($am['parent_module_name']) ? '&#8627; ' . htmlspecialchars($am['name']) . ' (' . htmlspecialchars($am['parent_module_name']) . ')' : htmlspecialchars($am['name']) ?>
                             </option>
                         <?php endforeach; ?>
                     </select>
@@ -416,6 +429,12 @@ include __DIR__ . '/includes/header.php';
                             </span>
                             <div>
                                 <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <?php if (!empty($grp['parent_name'])): ?>
+                                        <span class="badge bg-secondary-subtle text-secondary border fs-9">
+                                            <?= htmlspecialchars($grp['parent_name']) ?>
+                                        </span>
+                                        <i class="bi bi-chevron-right text-muted fs-9"></i>
+                                    <?php endif; ?>
                                     <h6 class="fw-bold mb-0 text-dark"><?= htmlspecialchars($grp['name']) ?></h6>
                                     <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 fs-9">
                                         <?= count($grp['depts']) ?> Department<?= count($grp['depts']) === 1 ? '' : 's' ?>
@@ -590,6 +609,9 @@ include __DIR__ . '/includes/header.php';
                                             <input class="form-check-input sub-checkbox" data-group="dept-<?= $dGrp['id'] ?>" type="checkbox" value="<?= (int)$s['id'] ?>">
                                         </td>
                                         <td>
+                                            <?php if (!empty($s['parent_module_name'])): ?>
+                                                <div class="text-muted fs-9 fw-semibold"><?= htmlspecialchars($s['parent_module_name']) ?></div>
+                                            <?php endif; ?>
                                             <div class="fw-semibold text-dark small">
                                                 <i class="bi <?= htmlspecialchars($s['module_icon'] ?: 'bi-box-seam') ?> text-primary me-1"></i>
                                                 <?= htmlspecialchars($s['module_name']) ?>
@@ -702,6 +724,9 @@ include __DIR__ . '/includes/header.php';
                                     <code class="small"><?= htmlspecialchars($s['user_email']) ?></code>
                                 </td>
                                 <td>
+                                    <?php if (!empty($s['parent_module_name'])): ?>
+                                        <div class="text-muted fs-9 fw-semibold"><?= htmlspecialchars($s['parent_module_name']) ?></div>
+                                    <?php endif; ?>
                                     <div class="fw-semibold text-dark small"><?= htmlspecialchars($s['module_name']) ?></div>
                                 </td>
                                 <td>

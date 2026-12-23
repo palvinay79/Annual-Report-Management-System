@@ -54,6 +54,8 @@ function get_user_assigned_modules(int $userId): array {
     if (!$db) return [];
     $stmt = $db->prepare("
         SELECT m.*,
+               pm.name AS parent_module_name,
+               pm.icon AS parent_module_icon,
                dma.assigned_at,
                d.name AS department_name,
                f.id AS form_id, f.status AS form_status, f.title AS form_title
@@ -61,12 +63,32 @@ function get_user_assigned_modules(int $userId): array {
         JOIN departments d ON d.id = u.department_id AND d.is_active = 1
         JOIN department_module_assignments dma ON dma.department_id = d.id
         JOIN modules m ON m.id = dma.module_id AND m.is_active = 1
+        LEFT JOIN modules pm ON pm.id = m.parent_id
         LEFT JOIN forms f ON f.module_id = m.id
         WHERE u.id = :uid
-        ORDER BY m.name ASC
+        ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
     ");
     $stmt->execute([':uid' => $userId]);
     return $stmt->fetchAll();
+}
+
+/**
+ * Returns all modules annotated with parent_module_name, ordered by parent then child name.
+ */
+function get_modules_with_parent(bool $activeOnly = false): array {
+    $db = getDb();
+    if (!$db) return [];
+    $whereSql = $activeOnly ? 'WHERE m.is_active = 1' : '';
+    return $db->query("
+        SELECT m.*,
+               pm.name AS parent_module_name,
+               pm.code AS parent_module_code,
+               pm.icon AS parent_module_icon
+        FROM modules m
+        LEFT JOIN modules pm ON pm.id = m.parent_id
+        {$whereSql}
+        ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
+    ")->fetchAll();
 }
 
 /**

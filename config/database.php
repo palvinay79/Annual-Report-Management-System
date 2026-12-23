@@ -800,6 +800,27 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
 
             set_app_setting($pdo, 'roles_admin_jdr_v2', '1');
         }
+
+        // 5. Ensure modules table supports parent_id for sub-modules (non-destructive)
+        if ($driver === 'mysql') {
+            $hasModTbl = $pdo->query("SHOW TABLES LIKE 'modules'")->rowCount() > 0;
+            if ($hasModTbl) {
+                $modCols = array_map(fn($c) => strtolower($c['Field']), $pdo->query("SHOW COLUMNS FROM modules")->fetchAll());
+                if (!in_array('parent_id', $modCols, true)) {
+                    $pdo->exec("ALTER TABLE modules ADD COLUMN parent_id INT UNSIGNED NULL DEFAULT NULL AFTER id");
+                    $pdo->exec("ALTER TABLE modules ADD INDEX idx_modules_parent (parent_id)");
+                }
+            }
+        } else {
+            $hasModTbl = (bool)$pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='modules'")->fetchColumn();
+            if ($hasModTbl) {
+                $modCols = array_map(fn($c) => strtolower($c['name']), $pdo->query("PRAGMA table_info(modules)")->fetchAll());
+                if (!in_array('parent_id', $modCols, true)) {
+                    $pdo->exec("ALTER TABLE modules ADD COLUMN parent_id INTEGER NULL DEFAULT NULL");
+                    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_modules_parent ON modules(parent_id)");
+                }
+            }
+        }
     } catch (Throwable $e) {
         error_log("Workflow/Calendar Migration Notice: " . $e->getMessage());
     }
@@ -830,6 +851,7 @@ function initSqliteSchema(PDO $pdo): void {
 
     CREATE TABLE IF NOT EXISTS modules (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        parent_id INTEGER NULL DEFAULT NULL,
         code TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
         description TEXT,

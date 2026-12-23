@@ -49,6 +49,7 @@ if ($isAdmin) {
 
     $stmtMods = $db->prepare("
         SELECT m.*,
+               pm.name AS parent_module_name,
                f.id AS form_id,
                f.status AS form_status,
                (SELECT COUNT(*) FROM form_fields ff WHERE ff.form_id = f.id AND ff.is_active = 1) AS fields_count,
@@ -61,8 +62,9 @@ if ($isAdmin) {
                (SELECT COUNT(*) FROM form_submissions fs WHERE fs.module_id = m.id) AS sub_count,
                (SELECT COUNT(*) FROM form_submissions fs WHERE fs.module_id = m.id AND fs.annual_year_id = :cur_yid) AS current_sub_count
         FROM modules m
+        LEFT JOIN modules pm ON pm.id = m.parent_id
         LEFT JOIN forms f ON f.module_id = m.id
-        ORDER BY m.name ASC
+        ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
     ");
     $stmtMods->execute([':cur_yid' => $currentYearId]);
     $allModules = $stmtMods->fetchAll();
@@ -213,6 +215,7 @@ if ($isAdmin) {
 } else {
     $stmtMyMods = $db->prepare("
         SELECT m.*,
+               pm.name AS parent_module_name,
                dma.assigned_at,
                d.name AS department_name,
                d.code AS department_code,
@@ -237,10 +240,11 @@ if ($isAdmin) {
         JOIN departments d ON d.id = u.department_id AND d.is_active = 1
         JOIN department_module_assignments dma ON dma.department_id = d.id
         JOIN modules m ON m.id = dma.module_id AND m.is_active = 1
+        LEFT JOIN modules pm ON pm.id = m.parent_id
         LEFT JOIN forms f ON f.module_id = m.id
         LEFT JOIN form_submissions fs ON fs.module_id = m.id AND fs.user_id = :uid AND fs.annual_year_id = :cur_yid
         WHERE u.id = :uid2
-        ORDER BY m.name ASC
+        ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
     ");
     $stmtMyMods->execute([
         ':uid'     => $user['id'],
@@ -555,8 +559,10 @@ include __DIR__ . '/includes/header.php';
                                             <div class="d-flex align-items-center">
                                                 <i class="bi <?= htmlspecialchars($mod['icon'] ?: 'bi-box-seam') ?> text-primary me-2 fs-5"></i>
                                                 <div>
+                                                    <?php if (!empty($mod['parent_module_name'])): ?>
+                                                        <div class="text-muted fs-9 fw-semibold"><?= htmlspecialchars($mod['parent_module_name']) ?></div>
+                                                    <?php endif; ?>
                                                     <div class="fw-bold text-dark"><?= htmlspecialchars($mod['name']) ?></div>
-                                                    <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($mod['code']) ?></span>
                                                 </div>
                                             </div>
                                         </td>
@@ -1132,6 +1138,11 @@ include __DIR__ . '/includes/header.php';
                                 </span>
                             </div>
                             <div class="card-body p-4 d-flex flex-column">
+                                <?php if (!empty($mod['parent_module_name'])): ?>
+                                    <div class="text-primary fs-9 fw-semibold mb-1">
+                                        <i class="bi bi-layers me-1"></i><?= htmlspecialchars($mod['parent_module_name']) ?>
+                                    </div>
+                                <?php endif; ?>
                                 <h5 class="fw-bold text-dark mb-2"><?= htmlspecialchars($mod['name']) ?></h5>
                                 <p class="text-secondary small mb-3 flex-grow-1"><?= htmlspecialchars($mod['description'] ?? 'Module workspace enabled for your account.') ?></p>
 
