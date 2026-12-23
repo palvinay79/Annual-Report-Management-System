@@ -634,6 +634,15 @@ h1, h2, h3, h4, h5, h6, .navbar-brand {
     border: 1px solid rgba(217, 119, 6, 0.28);
 }
 
+.btn-toggle-submods .submods-chevron {
+    display: inline-block;
+    transition: transform 0.2s ease;
+}
+
+.btn-toggle-submods[aria-expanded="false"] .submods-chevron {
+    transform: rotate(-90deg);
+}
+
 @media print {
     .no-print {
         display: none !important;

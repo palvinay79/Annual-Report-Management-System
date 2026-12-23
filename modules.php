@@ -187,6 +187,7 @@ foreach ($allModules as $m) {
         $topLevelModules[] = $m;
     }
 }
+$hasAnySubModules = !empty($childrenByParent);
 
 include __DIR__ . '/includes/header.php';
 ?>
@@ -198,6 +199,16 @@ include __DIR__ . '/includes/header.php';
             <p class="text-muted mb-0">Organize main modules and sub-modules (e.g., 11 sub-modules under Research Achievements), build their forms, and divide them across departments.</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
+            <?php if ($hasAnySubModules): ?>
+                <div class="btn-group shadow-sm" role="group" aria-label="Sub-modules visibility">
+                    <button type="button" class="btn btn-outline-secondary" id="btnExpandAllSubmods" title="Open all sub-modules">
+                        <i class="bi bi-arrows-expand me-1"></i>Expand All
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary" id="btnCollapseAllSubmods" title="Close all sub-modules">
+                        <i class="bi bi-arrows-collapse me-1"></i>Collapse All
+                    </button>
+                </div>
+            <?php endif; ?>
             <a href="<?= base_url('assignments.php?mode=module') ?>" class="btn btn-outline-primary shadow-sm">
                 <i class="bi bi-diagram-3-fill me-1"></i> Assign to Departments
             </a>
@@ -262,6 +273,17 @@ include __DIR__ . '/includes/header.php';
                     </div>
 
                     <div class="d-flex flex-wrap align-items-center gap-2">
+                        <?php if ($subCount > 0): ?>
+                            <button type="button"
+                                    class="btn btn-sm btn-light border text-secondary fw-semibold btn-toggle-submods"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#subModsCollapse<?= (int)$mod['id'] ?>"
+                                    aria-expanded="true"
+                                    aria-controls="subModsCollapse<?= (int)$mod['id'] ?>">
+                                <i class="bi bi-chevron-down submods-chevron me-1"></i>
+                                <span class="submods-toggle-label">Hide Sub-Modules</span>
+                            </button>
+                        <?php endif; ?>
                         <button type="button"
                                 class="btn btn-sm btn-outline-primary btn-add-submodule"
                                 data-parent-id="<?= (int)$mod['id'] ?>"
@@ -288,7 +310,7 @@ include __DIR__ . '/includes/header.php';
                     </div>
                 </div>
 
-                <div class="card-body py-3 px-4 bg-light bg-opacity-50 border-bottom">
+                <div class="card-body py-3 px-4 bg-light bg-opacity-50">
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div class="d-flex flex-wrap align-items-center gap-3 small">
                             <span><strong class="text-primary"><?= (int)$mod['fields_count'] ?></strong> <span class="text-muted">Fields</span></span>
@@ -324,7 +346,8 @@ include __DIR__ . '/includes/header.php';
                 </div>
 
                 <?php if (!empty($subMods)): ?>
-                    <div class="table-responsive">
+                    <div class="collapse show border-top submods-collapse" id="subModsCollapse<?= (int)$mod['id'] ?>">
+                        <div class="table-responsive">
                         <table class="table table-arms align-middle mb-0">
                             <thead>
                                 <tr>
@@ -413,6 +436,7 @@ include __DIR__ . '/includes/header.php';
                                 <?php endforeach; ?>
                             </tbody>
                         </table>
+                        </div>
                     </div>
                 <?php endif; ?>
             </div>
@@ -590,6 +614,32 @@ document.addEventListener('DOMContentLoaded', function () {
                 ? 'Its ' + subCount + ' sub-module(s) will be kept as top-level modules, while this parent module\'s own form and assignments will be removed.'
                 : 'All associated form fields, submissions, and department assignments for this item will be permanently removed.';
             bootstrap.Modal.getOrCreateInstance(deleteModalEl).show();
+        });
+    });
+
+    // Sub-modules collapse open/close label sync & Expand/Collapse All controls
+    document.querySelectorAll('.submods-collapse').forEach(panel => {
+        const updateLabel = (expanded) => {
+            const btn = document.querySelector(`[data-bs-target="#${panel.id}"]`);
+            if (!btn) return;
+            const label = btn.querySelector('.submods-toggle-label');
+            if (label) {
+                label.textContent = expanded ? 'Hide Sub-Modules' : 'Show Sub-Modules';
+            }
+        };
+        panel.addEventListener('shown.bs.collapse', () => updateLabel(true));
+        panel.addEventListener('hidden.bs.collapse', () => updateLabel(false));
+    });
+
+    document.getElementById('btnExpandAllSubmods')?.addEventListener('click', function () {
+        document.querySelectorAll('.submods-collapse').forEach(panel => {
+            bootstrap.Collapse.getOrCreateInstance(panel, { toggle: false }).show();
+        });
+    });
+
+    document.getElementById('btnCollapseAllSubmods')?.addEventListener('click', function () {
+        document.querySelectorAll('.submods-collapse').forEach(panel => {
+            bootstrap.Collapse.getOrCreateInstance(panel, { toggle: false }).hide();
         });
     });
 });
