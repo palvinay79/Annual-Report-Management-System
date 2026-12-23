@@ -561,6 +561,12 @@ h1, h2, h3, h4, h5, h6, .navbar-brand {
     border: 1px solid rgba(79, 70, 229, 0.25);
 }
 
+.arms-badge-jdr {
+    background-color: rgba(217, 119, 6, 0.12);
+    color: #b45309;
+    border: 1px solid rgba(217, 119, 6, 0.28);
+}
+
 @media print {
     .no-print {
         display: none !important;

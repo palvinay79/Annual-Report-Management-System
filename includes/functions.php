@@ -123,7 +123,27 @@ function get_annual_year_by_id(int $yearId): ?array {
 }
 
 /**
- * Returns the count of submissions pending HOD review for a given department (current year optional).
+ * Checks whether a department represents the JDR department (submissions route directly to JDR Incharge).
+ */
+function is_jdr_department(?int $departmentId, ?string $deptCode = null, ?string $deptName = null): bool {
+    if ($deptCode !== null && strtoupper(trim($deptCode)) === DEPT_JDR_CODE) {
+        return true;
+    }
+    if ($deptName !== null && strtoupper(trim($deptName)) === 'JDR') {
+        return true;
+    }
+    if ($departmentId && $departmentId > 0 && $deptCode === null && $deptName === null) {
+        $dept = get_department_by_id($departmentId);
+        if ($dept) {
+            return (strtoupper(trim((string)($dept['code'] ?? ''))) === DEPT_JDR_CODE)
+                || (strtoupper(trim((string)($dept['name'] ?? ''))) === 'JDR');
+        }
+    }
+    return false;
+}
+
+/**
+ * Returns the count of submissions pending HOD / Incharge review for a given department (current year optional).
  */
 function get_hod_pending_count(int $departmentId, int $yearId = 0): int {
     if ($departmentId <= 0) return 0;
@@ -147,7 +167,24 @@ function get_hod_pending_count(int $departmentId, int $yearId = 0): int {
 }
 
 /**
- * Summary statistics for JDR Admin dashboard.
+ * Returns the count of submissions pending JDR Incharge approval across all departments (current year optional).
+ */
+function get_jdr_pending_count(int $yearId = 0): int {
+    $db = getDb();
+    if (!$db) return 0;
+    $sql = "SELECT COUNT(*) FROM form_submissions WHERE status = 'forwarded_to_jdr'";
+    $params = [];
+    if ($yearId > 0) {
+        $sql .= " AND annual_year_id = :yid";
+        $params[':yid'] = $yearId;
+    }
+    $stmt = $db->prepare($sql);
+    $stmt->execute($params);
+    return (int)$stmt->fetchColumn();
+}
+
+/**
+ * Summary statistics for Admin dashboard.
  */
 function get_admin_stats(): array {
     $db = getDb();
@@ -163,18 +200,29 @@ function get_admin_stats(): array {
     $currentYearSubs  = 0;
     $pendingHodCount  = 0;
     $forwardedCount   = 0;
+    $jdrApprovedCount = 0;
+    $returnedJdrCount = 0;
     if ($currentYear) {
+        $curYid = (int)$currentYear['id'];
         $stmtCys = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid");
-        $stmtCys->execute([':yid' => (int)$currentYear['id']]);
+        $stmtCys->execute([':yid' => $curYid]);
         $currentYearSubs = (int)$stmtCys->fetchColumn();
 
-        $stmtPh = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status = 'pending_hod'");
-        $stmtPh->execute([':yid' => (int)$currentYear['id']]);
+        $stmtPh = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status IN ('pending_hod', 'submitted')");
+        $stmtPh->execute([':yid' => $curYid]);
         $pendingHodCount = (int)$stmtPh->fetchColumn();
 
         $stmtFw = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status = 'forwarded_to_jdr'");
-        $stmtFw->execute([':yid' => (int)$currentYear['id']]);
+        $stmtFw->execute([':yid' => $curYid]);
         $forwardedCount = (int)$stmtFw->fetchColumn();
+
+        $stmtJa = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status = 'jdr_approved'");
+        $stmtJa->execute([':yid' => $curYid]);
+        $jdrApprovedCount = (int)$stmtJa->fetchColumn();
+
+        $stmtJr = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status = 'returned_by_jdr'");
+        $stmtJr->execute([':yid' => $curYid]);
+        $returnedJdrCount = (int)$stmtJr->fetchColumn();
     }
 
     return [
@@ -190,5 +238,8 @@ function get_admin_stats(): array {
         'current_year_submissions' => $currentYearSubs,
         'pending_hod_count'        => $pendingHodCount,
         'forwarded_jdr_count'      => $forwardedCount,
+        'jdr_pending_count'        => $forwardedCount,
+        'jdr_approved_count'       => $jdrApprovedCount,
+        'returned_by_jdr_count'    => $returnedJdrCount,
     ];
 }

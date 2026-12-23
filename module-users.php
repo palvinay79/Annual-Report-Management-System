@@ -99,7 +99,7 @@ if (!$selectedYearObj && $currentYear) {
 $search     = trim($_GET['q'] ?? '');
 $deptFilter = !empty($_GET['department_id']) ? (int)$_GET['department_id'] : 0;
 $subFilter  = trim($_GET['sub_status'] ?? '');
-if (!in_array($subFilter, ['', 'forwarded_to_jdr', 'pending_hod', 'returned_by_hod', 'submitted', 'draft', 'reopened', 'not_started'], true)) {
+if (!in_array($subFilter, ['', 'jdr_approved', 'returned_by_jdr', 'forwarded_to_jdr', 'pending_hod', 'returned_by_hod', 'submitted', 'draft', 'reopened', 'not_started'], true)) {
     $subFilter = '';
 }
 
@@ -159,9 +159,9 @@ $countNotStarted = 0;
 
 foreach ($allAssignedUsers as $au) {
     $st = $au['submission_status'] ?? '';
-    if (in_array($st, ['forwarded_to_jdr', 'submitted'], true)) {
+    if (in_array($st, ['jdr_approved', 'forwarded_to_jdr', 'submitted'], true)) {
         $countSubmitted++;
-    } elseif (in_array($st, ['pending_hod', 'returned_by_hod', 'draft', 'reopened'], true)) {
+    } elseif (in_array($st, ['pending_hod', 'returned_by_hod', 'returned_by_jdr', 'draft', 'reopened'], true)) {
         $countInProgress++;
     } else {
         $countNotStarted++;
@@ -505,10 +505,12 @@ include __DIR__ . '/includes/header.php';
                                         <div class="text-muted fs-9"><?= htmlspecialchars($u['designation']) ?></div>
                                     <?php endif; ?>
                                     <div class="d-flex flex-wrap gap-1 mt-1">
-                                        <?php if ($u['role'] === ROLE_JDR): ?>
-                                            <span class="badge bg-danger fs-9"><i class="bi bi-shield-fill me-1"></i>JDR Admin</span>
+                                        <?php if ($u['role'] === ROLE_ADMIN): ?>
+                                            <span class="badge bg-danger fs-9"><i class="bi bi-shield-fill me-1"></i>Admin</span>
+                                        <?php elseif ($u['role'] === ROLE_JDR): ?>
+                                            <span class="badge arms-badge-jdr fs-9"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
                                         <?php elseif ($u['role'] === ROLE_HOD): ?>
-                                            <span class="badge bg-info-subtle text-info-emphasis border border-info border-opacity-25 fs-9"><i class="bi bi-person-badge-fill me-1"></i>HOD</span>
+                                            <span class="badge arms-badge-hod fs-9"><i class="bi bi-person-badge-fill me-1"></i>HOD / Incharge</span>
                                         <?php else: ?>
                                             <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 fs-9"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
                                         <?php endif; ?>

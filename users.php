@@ -14,7 +14,7 @@ if (!in_array($filter, ['all', 'pending', 'approved', 'inactive'], true)) {
     $filter = 'all';
 }
 $roleFilter = strtoupper(trim($_GET['role'] ?? ''));
-if (!in_array($roleFilter, ['', ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+if (!in_array($roleFilter, ['', ROLE_ADMIN, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
     $roleFilter = '';
 }
 $search = trim($_GET['q'] ?? '');
@@ -58,7 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'toggle_active') {
         $uid = (int)($_POST['user_id'] ?? 0);
         if ($uid === (int)$currentUser['id']) {
-            redirect('users.php?error=' . urlencode('Cannot deactivate your own JDR Admin account.'));
+            redirect('users.php?error=' . urlencode('Cannot deactivate your own Admin account.'));
         }
         $stmtU = $db->prepare("SELECT is_active FROM users WHERE id = :id LIMIT 1");
         $stmtU->execute([':id' => $uid]);
@@ -79,7 +79,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'delete_user') {
         $uid = (int)($_POST['user_id'] ?? 0);
         if ($uid === (int)$currentUser['id']) {
-            redirect('users.php?error=' . urlencode('Cannot delete your own JDR Admin account.'));
+            redirect('users.php?error=' . urlencode('Cannot delete your own Admin account.'));
         }
         if ($uid > 0) {
             $stmt = $db->prepare("DELETE FROM users WHERE id = :id");
@@ -94,7 +94,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $departmentId = !empty($_POST['department_id']) ? (int)$_POST['department_id'] : null;
         $phone        = trim($_POST['phone'] ?? '');
         $role         = strtoupper(trim($_POST['role'] ?? ROLE_NODAL));
-        if (!in_array($role, [ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+        if (!in_array($role, [ROLE_ADMIN, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
             $role = ROLE_NODAL;
         }
 
@@ -107,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $deptObj = $departmentId ? get_department_by_id($departmentId) : null;
         if (in_array($role, [ROLE_HOD, ROLE_NODAL], true) && !$deptObj) {
-            redirect('users.php?error=' . urlencode('Please select a Department for Nodal Officers and Heads of Department (HOD).'));
+            redirect('users.php?error=' . urlencode('Please select a Department for Nodal Officers and HOD / Incharge accounts.'));
         }
 
         try {
@@ -275,8 +275,9 @@ include __DIR__ . '/includes/header.php';
                     <select class="form-select form-select-sm" name="role" style="width: auto;" onchange="this.form.submit()">
                         <option value="" <?= $roleFilter === '' ? 'selected' : '' ?>>All Roles</option>
                         <option value="NODAL_OFFICER" <?= $roleFilter === ROLE_NODAL ? 'selected' : '' ?>>Nodal Officers</option>
-                        <option value="HOD" <?= $roleFilter === ROLE_HOD ? 'selected' : '' ?>>HODs</option>
-                        <option value="JDR" <?= $roleFilter === ROLE_JDR ? 'selected' : '' ?>>JDR Admins</option>
+                        <option value="HOD" <?= $roleFilter === ROLE_HOD ? 'selected' : '' ?>>HOD / Incharge</option>
+                        <option value="JDR" <?= $roleFilter === ROLE_JDR ? 'selected' : '' ?>>JDR Incharge</option>
+                        <option value="ADMIN" <?= $roleFilter === ROLE_ADMIN ? 'selected' : '' ?>>Admins</option>
                     </select>
                     <div class="input-group input-group-sm" style="min-width: 220px; width: auto;">
                         <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
@@ -325,10 +326,12 @@ include __DIR__ . '/includes/header.php';
                                             <span class="badge bg-info-subtle text-info-emphasis border border-info border-opacity-25 ms-1 fs-9">You</span>
                                         <?php endif; ?>
                                     </div>
-                                    <?php if ($u['role'] === ROLE_JDR): ?>
-                                        <span class="badge bg-danger"><i class="bi bi-shield-fill me-1"></i>JDR Admin</span>
+                                    <?php if ($u['role'] === ROLE_ADMIN): ?>
+                                        <span class="badge bg-danger"><i class="bi bi-shield-fill me-1"></i>Admin</span>
+                                    <?php elseif ($u['role'] === ROLE_JDR): ?>
+                                        <span class="badge arms-badge-jdr"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
                                     <?php elseif ($u['role'] === ROLE_HOD): ?>
-                                        <span class="badge bg-info-subtle text-info-emphasis border border-info border-opacity-25"><i class="bi bi-person-badge-fill me-1"></i>HOD</span>
+                                        <span class="badge arms-badge-hod"><i class="bi bi-person-badge-fill me-1"></i>HOD / Incharge</span>
                                     <?php else: ?>
                                         <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
                                     <?php endif; ?>
@@ -480,8 +483,9 @@ include __DIR__ . '/includes/header.php';
                         <label class="form-label fw-semibold">Account Role</label>
                         <select class="form-select" name="role" id="add-user-role">
                             <option value="NODAL_OFFICER" selected>Nodal Officer (Fills &amp; Submits Dept Modules)</option>
-                            <option value="HOD">HOD (Head of Department — Reviews &amp; Forwards)</option>
-                            <option value="JDR">JDR (Administrator)</option>
+                            <option value="HOD">HOD / Incharge (Reviews &amp; Forwards to JDR)</option>
+                            <option value="JDR">JDR Incharge (Final Approver for All Depts)</option>
+                            <option value="ADMIN">Admin (Full System Access)</option>
                         </select>
                     </div>
                     <div class="col-12">
@@ -505,7 +509,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const deptReq = document.getElementById('add-user-dept-req');
     if (roleSel && deptSel && deptReq) {
         const syncDeptReq = () => {
-            const needDept = roleSel.value !== 'JDR';
+            const needDept = roleSel.value === 'NODAL_OFFICER' || roleSel.value === 'HOD';
             deptSel.required = needDept;
             deptReq.style.display = needDept ? 'inline' : 'none';
         };

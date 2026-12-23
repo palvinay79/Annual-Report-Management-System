@@ -1,18 +1,22 @@
 <?php
 /**
- * Submission Detail & HOD Review View (JDR Admin & Department HOD)
- * - HOD can review submissions from Nodal Officers in their own department:
- *   Approve & Forward to JDR, or Return for Revision (mandatory remarks).
- * - JDR Admin can view all submissions, inspect HOD review trail, reopen/lock current-year reports, and export DOCX.
+ * Submission Detail & Multi-Stage Approval View
+ * - HOD / Incharge: Reviews submissions from Nodal Officers in their own department;
+ *   Approve & Forward to JDR Incharge, or Return for Revision (mandatory remarks).
+ *   Also sees final JDR Incharge status & remarks.
+ * - JDR Incharge: Final approver across ALL departments (HOD-forwarded & direct JDR-dept submissions).
+ *   Can Approve (Final, locks editing) or Return for Revision (mandatory remarks, unlocks editing).
+ * - Admin: Full view, inspect both HOD & JDR review trails, reopen/lock current-year reports, export DOCX.
  * - Previous calendar year reports are strictly read-only for everyone.
  */
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
 require_once __DIR__ . '/includes/form_helpers.php';
 
-require_hod_or_admin();
+require_reviewer();
 $currentUser = get_current_user_data();
 $isAdmin     = is_admin();
+$isJdr       = is_jdr();
 $isHod       = is_hod();
 $db          = getDb();
 $csrfToken   = get_csrf_token();
@@ -32,8 +36,8 @@ $fields = $bundle['fields'];
 $values = $bundle['values'];
 $files  = $bundle['files'];
 
-// Enforce strict department isolation for HODs
-if (!$isAdmin) {
+// Enforce strict department isolation for HOD / Incharge only (Admin & JDR Incharge have cross-department review visibility)
+if (!$isAdmin && !$isJdr) {
     $hodDeptId = (int)($currentUser['department_id'] ?? 0);
     $subDeptId = (int)($sub['user_department_id'] ?? 0);
     if ($hodDeptId <= 0 || $subDeptId !== $hodDeptId) {
@@ -41,7 +45,7 @@ if (!$isAdmin) {
         include __DIR__ . '/includes/header.php';
         echo '<div class="container-fluid py-5"><div class="alert alert-danger shadow-sm">'
             . '<h5 class="fw-bold mb-1"><i class="bi bi-shield-lock-fill me-2"></i>Access Denied</h5>'
-            . '<p class="mb-3">As Head of Department (HOD), you can only view and review submissions from Nodal Officers in your own department.</p>'
+            . '<p class="mb-3">As HOD / Incharge, you can only view and review submissions from Nodal Officers in your own department.</p>'
             . '<a href="' . htmlspecialchars(base_url('hod-reviews.php')) . '" class="btn btn-outline-danger btn-sm">Back to Review Queue</a>'
             . '</div></div>';
         include __DIR__ . '/includes/footer.php';
@@ -52,6 +56,11 @@ if (!$isAdmin) {
 $subCode      = format_submission_code((int)$sub['id']);
 $subYearLabel = $sub['annual_year_label'] ?? null;
 $subIsCurYear = !isset($sub['annual_year_is_current']) || $sub['annual_year_is_current'] === null || ((int)$sub['annual_year_is_current'] === 1);
+$isDirectJdr  = is_jdr_department(
+    !empty($sub['user_department_id']) ? (int)$sub['user_department_id'] : null,
+    $sub['user_department_code'] ?? null,
+    $sub['user_department_name'] ?? null
+);
 
 // Handle POST Actions (CSRF-Protected)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
@@ -60,18 +69,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     }
 
     $action  = trim($_POST['action']);
-    $remarks = trim($_POST['hod_remarks'] ?? '');
     $now     = date('Y-m-d H:i:s');
 
     if ($action === 'hod_approve_forward' || $action === 'hod_return_revision') {
+        $remarks = trim($_POST['hod_remarks'] ?? '');
         if (!$isHod && !$isAdmin) {
-            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Unauthorized review action.'));
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Unauthorized HOD review action.'));
         }
         if (!$subIsCurYear) {
             redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous calendar year reports (' . ($subYearLabel ?? '') . ') are permanently read-only and cannot be reviewed or modified.'));
         }
         if (!in_array($sub['status'], ['pending_hod', 'submitted'], true)) {
-            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('This submission is not currently awaiting HOD review.'));
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('This submission is not currently awaiting HOD / Incharge review.'));
         }
 
         if ($action === 'hod_approve_forward') {
@@ -91,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 ':uat'         => $now,
                 ':id'          => $submissionId,
             ]);
-            redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission approved and forwarded to JDR Admin successfully.'));
+            redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission approved by HOD / Incharge and forwarded to JDR Incharge for final approval.'));
         } else {
             if ($remarks === '') {
                 redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Please provide comments or remarks explaining what needs revision before returning to the Nodal Officer.'));
@@ -114,9 +123,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             ]);
             redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission returned to the Nodal Officer for revision with your remarks.'));
         }
+    } elseif ($action === 'jdr_approve' || $action === 'jdr_return_revision') {
+        $jdrRemarks = trim($_POST['jdr_remarks'] ?? '');
+        if (!$isJdr) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Only the JDR Incharge can perform final JDR approval or return.'));
+        }
+        if (!$subIsCurYear) {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous calendar year reports (' . ($subYearLabel ?? '') . ') are permanently read-only and cannot be modified.'));
+        }
+        if ($sub['status'] !== 'forwarded_to_jdr') {
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('This submission is not currently pending JDR approval.'));
+        }
+
+        if ($action === 'jdr_approve') {
+            $db->prepare("
+                UPDATE form_submissions
+                SET status = 'jdr_approved',
+                    is_editable = 0,
+                    jdr_reviewed_by = :jdr_id,
+                    jdr_reviewed_at = :reviewed_at,
+                    jdr_remarks = :remarks,
+                    updated_at = :uat
+                WHERE id = :id
+            ")->execute([
+                ':jdr_id'      => (int)$currentUser['id'],
+                ':reviewed_at' => $now,
+                ':remarks'     => $jdrRemarks !== '' ? $jdrRemarks : null,
+                ':uat'         => $now,
+                ':id'          => $submissionId,
+            ]);
+            redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission approved by JDR Incharge. Final status is now visible to the Nodal Officer and HOD / Incharge.'));
+        } else {
+            if ($jdrRemarks === '') {
+                redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Please enter remarks explaining what needs revision before returning this submission.'));
+            }
+            $db->prepare("
+                UPDATE form_submissions
+                SET status = 'returned_by_jdr',
+                    is_editable = 1,
+                    jdr_reviewed_by = :jdr_id,
+                    jdr_reviewed_at = :reviewed_at,
+                    jdr_remarks = :remarks,
+                    updated_at = :uat
+                WHERE id = :id
+            ")->execute([
+                ':jdr_id'      => (int)$currentUser['id'],
+                ':reviewed_at' => $now,
+                ':remarks'     => $jdrRemarks,
+                ':uat'         => $now,
+                ':id'          => $submissionId,
+            ]);
+            redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission returned for revision with JDR remarks. The Nodal Officer (and HOD / Incharge) can now see your feedback.'));
+        }
     } elseif ($action === 'reopen_submission') {
         if (!$isAdmin) {
-            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Only the JDR Administrator can reopen submissions directly.'));
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Only the Administrator can reopen submissions directly.'));
         }
         if (!$subIsCurYear) {
             redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous calendar year reports (' . ($subYearLabel ?? '') . ') are permanently read-only and cannot be reopened.'));
@@ -126,25 +187,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission reopened. The Nodal Officer can now edit and resubmit their response.'));
     } elseif ($action === 'lock_submission') {
         if (!$isAdmin) {
-            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Only the JDR Administrator can lock submissions directly.'));
+            redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Only the Administrator can lock submissions directly.'));
         }
         if (!$subIsCurYear) {
             redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Previous calendar year reports are already permanently locked.'));
         }
         $db->prepare("UPDATE form_submissions SET status = 'forwarded_to_jdr', is_editable = 0, updated_at = :uat WHERE id = :id")
            ->execute([':uat' => $now, ':id' => $submissionId]);
-        redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission locked against further edits.'));
+        redirect("submission-details.php?id={$submissionId}&msg=" . urlencode('Submission locked and sent to JDR approval queue.'));
     }
 }
 
-$stMeta = get_submission_status_meta($sub['status']);
+$stMeta       = get_submission_status_meta($sub['status']);
 $canHodReview = ($isHod && $subIsCurYear && in_array($sub['status'], ['pending_hod', 'submitted'], true));
+$canJdrReview = ($isJdr && $subIsCurYear && $sub['status'] === 'forwarded_to_jdr');
+
 $backUrl = $isAdmin
     ? base_url('module-submissions.php?module_id=' . (int)$sub['module_id'])
     : base_url('hod-reviews.php');
 $backLabel = $isAdmin
     ? 'Back to ' . $sub['module_name'] . ' Submissions'
-    : 'Back to HOD Review Queue';
+    : ($isJdr ? 'Back to JDR Approval Queue' : 'Back to HOD / Incharge Review Queue');
 
 include __DIR__ . '/includes/header.php';
 ?>
@@ -167,6 +230,9 @@ include __DIR__ . '/includes/header.php';
                 <span class="badge <?= $stMeta['badge'] ?>">
                     <i class="bi <?= $stMeta['icon'] ?> me-1"></i><?= $stMeta['label'] ?>
                 </span>
+                <?php if ($isDirectJdr): ?>
+                    <span class="badge arms-badge-jdr">Direct from JDR Dept</span>
+                <?php endif; ?>
             </div>
             <h2 class="fw-bold text-dark mb-1">
                 Submission <?= $subCode ?> &ndash; <?= htmlspecialchars($sub['user_name']) ?>
@@ -194,7 +260,7 @@ include __DIR__ . '/includes/header.php';
                         </button>
                     <?php else: ?>
                         <input type="hidden" name="action" value="lock_submission">
-                        <button type="submit" class="btn btn-outline-secondary btn-sm fw-semibold" onclick="return confirm('Lock this submission against further edits?');">
+                        <button type="submit" class="btn btn-outline-secondary btn-sm fw-semibold" onclick="return confirm('Lock this submission and send to JDR approval queue?');">
                             <i class="bi bi-lock-fill me-1"></i> Lock Submission
                         </button>
                     <?php endif; ?>
@@ -264,30 +330,33 @@ include __DIR__ . '/includes/header.php';
         </div>
     </div>
 
-    <!-- HOD Review Decision Panel (Shown to HOD when submission is awaiting review in current year) -->
+    <!-- HOD / Incharge Review Decision Panel -->
     <?php if ($canHodReview): ?>
         <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 border-warning">
             <div class="card-header bg-white py-3">
                 <h6 class="fw-bold mb-0 text-dark">
-                    <i class="bi bi-clipboard2-check-fill text-warning-emphasis me-2"></i>HOD Review Decision
+                    <i class="bi bi-clipboard2-check-fill text-warning-emphasis me-2"></i>HOD / Incharge Review Decision
                 </h6>
             </div>
             <div class="card-body p-4">
                 <p class="text-muted small mb-3">
-                    Review the submitted responses below. You may <strong>Approve &amp; Forward to JDR</strong> (optional remarks) or <strong>Return for Revision</strong> (remarks are required so the Nodal Officer knows what to update).
+                    Review the submitted responses below. You may <strong>Approve &amp; Forward to JDR Incharge</strong> (optional remarks) or <strong>Return for Revision</strong> (remarks are required so the Nodal Officer knows what to update).
                 </p>
+                <div id="hod-remarks-error" class="alert alert-danger py-2 px-3 small d-none">
+                    <i class="bi bi-exclamation-circle-fill me-1"></i>Please enter remarks explaining the required revisions before returning.
+                </div>
                 <form action="<?= base_url('submission-details.php?id=' . $submissionId) ?>" method="POST" id="hod-review-form">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
                     <div class="mb-3">
                         <label for="hod-remarks-input" class="form-label fw-semibold small text-secondary text-uppercase">Comments / Remarks</label>
                         <textarea class="form-control" name="hod_remarks" id="hod-remarks-input" rows="3" placeholder="Enter approval note or specific revision feedback for the Nodal Officer..."></textarea>
-                        <div class="form-text">Optional when approving &amp; forwarding to JDR. <strong>Required</strong> when returning for revision.</div>
+                        <div class="form-text">Optional when approving &amp; forwarding to JDR Incharge. <strong>Required</strong> when returning for revision.</div>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
-                        <button type="submit" name="action" value="hod_approve_forward" class="btn btn-success fw-semibold px-4" onclick="return confirm('Approve this submission and forward it to JDR Admin? It will be locked against further edits.');">
-                            <i class="bi bi-check2-all me-1"></i> Approve &amp; Forward to JDR
+                        <button type="submit" name="action" value="hod_approve_forward" class="btn btn-success fw-semibold px-4">
+                            <i class="bi bi-check2-all me-1"></i> Approve &amp; Forward to JDR Incharge
                         </button>
-                        <button type="submit" name="action" value="hod_return_revision" class="btn btn-danger fw-semibold px-4" onclick="const r = document.getElementById('hod-remarks-input').value.trim(); if (!r) { alert('Please enter remarks explaining the required revisions before returning.'); document.getElementById('hod-remarks-input').focus(); return false; } return confirm('Return this submission to the Nodal Officer for revision?');">
+                        <button type="submit" name="action" value="hod_return_revision" class="btn btn-danger fw-semibold px-4" id="btn-hod-return">
                             <i class="bi bi-arrow-counterclockwise me-1"></i> Return for Revision
                         </button>
                     </div>
@@ -296,25 +365,63 @@ include __DIR__ . '/includes/header.php';
         </div>
     <?php endif; ?>
 
-    <!-- HOD Review & Approval Trail Card -->
-    <?php if (!empty($sub['hod_reviewed_at']) || !empty($sub['hod_remarks']) || $sub['status'] === 'forwarded_to_jdr' || $sub['status'] === 'returned_by_hod'): ?>
-        <?php
-            $trailBorder = $sub['status'] === 'forwarded_to_jdr' ? 'border-success' : ($sub['status'] === 'returned_by_hod' ? 'border-danger' : 'border-info');
-        ?>
-        <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 <?= $trailBorder ?>">
+    <!-- JDR Incharge Final Approval Decision Panel -->
+    <?php if ($canJdrReview): ?>
+        <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 border-primary">
             <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <h6 class="fw-bold mb-0 text-dark">
-                    <i class="bi bi-chat-square-quote-fill text-primary me-2"></i>HOD Review &amp; Approval Trail
+                    <i class="bi bi-patch-check-fill text-warning me-2"></i>JDR Incharge Final Approval Decision
                 </h6>
-                <span class="badge <?= $stMeta['badge'] ?>">
-                    <i class="bi <?= $stMeta['icon'] ?> me-1"></i><?= $stMeta['label'] ?>
-                </span>
+                <?php if ($isDirectJdr): ?>
+                    <span class="badge arms-badge-jdr">Direct JDR Dept Submission</span>
+                <?php else: ?>
+                    <span class="badge arms-badge-hod">Forwarded by HOD / Incharge</span>
+                <?php endif; ?>
+            </div>
+            <div class="card-body p-4">
+                <p class="text-muted small mb-3">
+                    You are giving the final institutional approval for this submission. You may <strong>Approve (Final)</strong> (locks editing) or <strong>Return for Revision</strong> (remarks are required and visible to both the Nodal Officer and HOD / Incharge).
+                </p>
+                <div id="jdr-remarks-error" class="alert alert-danger py-2 px-3 small d-none">
+                    <i class="bi bi-exclamation-circle-fill me-1"></i>Please enter remarks explaining the required revisions before returning.
+                </div>
+                <form action="<?= base_url('submission-details.php?id=' . $submissionId) ?>" method="POST" id="jdr-review-form">
+                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                    <div class="mb-3">
+                        <label for="jdr-remarks-input" class="form-label fw-semibold small text-secondary text-uppercase">JDR Incharge Remarks / Comments</label>
+                        <textarea class="form-control" name="jdr_remarks" id="jdr-remarks-input" rows="3" placeholder="Enter final approval note or required revisions for the Nodal Officer and HOD / Incharge..."></textarea>
+                        <div class="form-text">Optional when approving. <strong>Required</strong> when returning for revision.</div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="submit" name="action" value="jdr_approve" class="btn btn-success fw-semibold px-4">
+                            <i class="bi bi-patch-check-fill me-1"></i> Approve (Final)
+                        </button>
+                        <button type="submit" name="action" value="jdr_return_revision" class="btn btn-danger fw-semibold px-4" id="btn-jdr-return">
+                            <i class="bi bi-arrow-counterclockwise me-1"></i> Return for Revision
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <!-- HOD / Incharge Review Trail Card -->
+    <?php if (!empty($sub['hod_reviewed_at']) || !empty($sub['hod_remarks']) || $sub['status'] === 'returned_by_hod'): ?>
+        <?php
+            $hodTrailBorder = ($sub['status'] === 'returned_by_hod') ? 'border-danger' : 'border-info';
+        ?>
+        <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 <?= $hodTrailBorder ?>">
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-chat-square-quote-fill text-primary me-2"></i>HOD / Incharge Review Trail
+                </h6>
+                <span class="badge arms-badge-hod">Department Stage</span>
             </div>
             <div class="card-body p-4">
                 <div class="row g-3 align-items-start">
                     <div class="col-md-4">
-                        <div class="text-muted fs-8 text-uppercase fw-semibold">Reviewed By (HOD)</div>
-                        <div class="fw-bold text-dark mt-1"><?= htmlspecialchars($sub['hod_reviewer_name'] ?? 'Department HOD') ?></div>
+                        <div class="text-muted fs-8 text-uppercase fw-semibold">Reviewed By (HOD / Incharge)</div>
+                        <div class="fw-bold text-dark mt-1"><?= htmlspecialchars($sub['hod_reviewer_name'] ?? 'Department HOD / Incharge') ?></div>
                         <?php if (!empty($sub['hod_reviewer_email'])): ?>
                             <div class="text-muted fs-9"><code><?= htmlspecialchars($sub['hod_reviewer_email']) ?></code></div>
                         <?php endif; ?>
@@ -323,9 +430,46 @@ include __DIR__ . '/includes/header.php';
                         <?php endif; ?>
                     </div>
                     <div class="col-md-8">
-                        <div class="text-muted fs-8 text-uppercase fw-semibold">Remarks / Comments</div>
+                        <div class="text-muted fs-8 text-uppercase fw-semibold">HOD / Incharge Remarks</div>
                         <div class="mt-1 p-3 bg-light rounded border text-dark">
                             <?= !empty($sub['hod_remarks']) ? nl2br(htmlspecialchars($sub['hod_remarks'])) : '<span class="text-muted fst-italic">No remarks provided.</span>' ?>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <!-- JDR Incharge Approval Trail Card -->
+    <?php if (!empty($sub['jdr_reviewed_at']) || !empty($sub['jdr_remarks']) || in_array($sub['status'], ['jdr_approved', 'returned_by_jdr'], true)): ?>
+        <?php
+            $jdrTrailBorder = ($sub['status'] === 'jdr_approved') ? 'border-success' : (($sub['status'] === 'returned_by_jdr') ? 'border-danger' : 'border-warning');
+        ?>
+        <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 <?= $jdrTrailBorder ?>">
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-patch-check-fill text-warning me-2"></i>JDR Incharge Approval Trail
+                </h6>
+                <span class="badge <?= $stMeta['badge'] ?>">
+                    <i class="bi <?= $stMeta['icon'] ?> me-1"></i><?= $stMeta['label'] ?>
+                </span>
+            </div>
+            <div class="card-body p-4">
+                <div class="row g-3 align-items-start">
+                    <div class="col-md-4">
+                        <div class="text-muted fs-8 text-uppercase fw-semibold">Reviewed By (JDR Incharge)</div>
+                        <div class="fw-bold text-dark mt-1"><?= htmlspecialchars($sub['jdr_reviewer_name'] ?? 'JDR Incharge') ?></div>
+                        <?php if (!empty($sub['jdr_reviewer_email'])): ?>
+                            <div class="text-muted fs-9"><code><?= htmlspecialchars($sub['jdr_reviewer_email']) ?></code></div>
+                        <?php endif; ?>
+                        <?php if (!empty($sub['jdr_reviewed_at'])): ?>
+                            <div class="text-muted fs-9 mt-1"><i class="bi bi-clock me-1"></i><?= format_datetime($sub['jdr_reviewed_at']) ?></div>
+                        <?php endif; ?>
+                    </div>
+                    <div class="col-md-8">
+                        <div class="text-muted fs-8 text-uppercase fw-semibold">JDR Incharge Remarks</div>
+                        <div class="mt-1 p-3 bg-light rounded border text-dark">
+                            <?= !empty($sub['jdr_remarks']) ? nl2br(htmlspecialchars($sub['jdr_remarks'])) : '<span class="text-muted fst-italic">No remarks provided.</span>' ?>
                         </div>
                     </div>
                 </div>
@@ -416,5 +560,39 @@ include __DIR__ . '/includes/header.php';
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const hodReturnBtn = document.getElementById('btn-hod-return');
+    const hodInput = document.getElementById('hod-remarks-input');
+    const hodErr = document.getElementById('hod-remarks-error');
+    if (hodReturnBtn && hodInput && hodErr) {
+        hodReturnBtn.addEventListener('click', function (e) {
+            if (!hodInput.value.trim()) {
+                e.preventDefault();
+                hodErr.classList.remove('d-none');
+                hodInput.focus();
+            } else {
+                hodErr.classList.add('d-none');
+            }
+        });
+    }
+
+    const jdrReturnBtn = document.getElementById('btn-jdr-return');
+    const jdrInput = document.getElementById('jdr-remarks-input');
+    const jdrErr = document.getElementById('jdr-remarks-error');
+    if (jdrReturnBtn && jdrInput && jdrErr) {
+        jdrReturnBtn.addEventListener('click', function (e) {
+            if (!jdrInput.value.trim()) {
+                e.preventDefault();
+                jdrErr.classList.remove('d-none');
+                jdrInput.focus();
+            } else {
+                jdrErr.classList.add('d-none');
+            }
+        });
+    }
+});
+</script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

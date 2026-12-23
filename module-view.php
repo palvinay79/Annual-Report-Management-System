@@ -20,8 +20,8 @@ if (!$moduleId) {
     redirect('dashboard.php?error=No+module+selected');
 }
 
-// HODs review department submissions rather than filling forms directly
-if (is_hod() && !$isPreview) {
+// HOD / Incharge and JDR Incharge review submissions rather than filling forms directly
+if ((is_hod() || is_jdr()) && !$isPreview) {
     redirect('hod-reviews.php?module_id=' . $moduleId);
 }
 
@@ -33,12 +33,18 @@ if (!$module) {
     redirect('dashboard.php?error=Module+not+found');
 }
 
-// Verify User Access: JDR Admin can view any module; standard user must belong to a department assigned to this module
+// Verify User Access: Admin can view any module; standard user must belong to a department assigned to this module
 if (!$isAdmin) {
     if (!user_can_access_module($db, (int)$user['id'], $moduleId)) {
         redirect('dashboard.php?error=' . urlencode('You do not have access to this module. Modules are accessible only if assigned to your registered Department.'));
     }
 }
+
+$isJdrDeptUser = is_jdr_department(
+    !empty($user['department_id']) ? (int)$user['department_id'] : null,
+    $user['department_code'] ?? null,
+    $user['department'] ?? null
+);
 
 // Annual Reporting Years
 $currentYear = get_current_annual_year();
@@ -79,9 +85,12 @@ $savedFiles     = [];
 
 if ($form && $selectedYearId > 0) {
     $stmtSub = $db->prepare("
-        SELECT fs.*, hod.full_name AS hod_reviewer_name
+        SELECT fs.*,
+               hod.full_name AS hod_reviewer_name,
+               jdr.full_name AS jdr_reviewer_name
         FROM form_submissions fs
         LEFT JOIN users hod ON hod.id = fs.hod_reviewed_by
+        LEFT JOIN users jdr ON jdr.id = fs.jdr_reviewed_by
         WHERE fs.module_id = :mid AND fs.user_id = :uid AND fs.annual_year_id = :yid
         LIMIT 1
     ");
@@ -131,9 +140,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $result     = process_user_form_submission($db, $module, $form, $fields, (int)$user['id'], $submitMode, $postData, $_FILES, $postYearId);
 
         if ($result['ok']) {
-            $successMsg = ($result['status'] === 'draft')
-                ? 'Your progress for Report Year ' . $currentYear['year_label'] . ' has been saved as a Draft.'
-                : 'Your report for Calendar Year ' . $currentYear['year_label'] . ' has been submitted to your Department HOD for review!';
+            if ($result['status'] === 'draft' || in_array($result['status'], ['returned_by_hod', 'returned_by_jdr'], true)) {
+                $successMsg = 'Your progress for Report Year ' . $currentYear['year_label'] . ' has been saved as a Draft.';
+            } elseif (($result['routed_to'] ?? 'hod') === 'jdr') {
+                $successMsg = 'Your report for Calendar Year ' . $currentYear['year_label'] . ' has been submitted directly to the JDR Incharge for approval!';
+            } else {
+                $successMsg = 'Your report for Calendar Year ' . $currentYear['year_label'] . ' has been submitted to your HOD / Incharge for review!';
+            }
             redirect("module-view.php?module_id={$moduleId}&year_id={$postYearId}&msg=" . urlencode($successMsg));
         } else {
             $validationErrors = $result['errors'];
@@ -158,7 +171,7 @@ $isLockedReadOnly = false;
 if (!$isPreview) {
     if (!$isCurrentYearSelected) {
         $isLockedReadOnly = true;
-    } elseif ($userSubmission && in_array($userSubmission['status'], ['pending_hod', 'forwarded_to_jdr', 'submitted'], true) && (int)$userSubmission['is_editable'] === 0) {
+    } elseif ($userSubmission && in_array($userSubmission['status'], ['pending_hod', 'forwarded_to_jdr', 'jdr_approved', 'submitted'], true) && (int)$userSubmission['is_editable'] === 0) {
         $isLockedReadOnly = true;
     }
 }
@@ -294,7 +307,7 @@ include __DIR__ . '/includes/header.php';
             $stMeta = get_submission_status_meta($userSubmission['status']);
             $subCode = format_submission_code((int)$userSubmission['id']);
         ?>
-        <div class="card border-0 shadow-sm mb-4 <?= $isLockedReadOnly ? 'border-start border-4 border-success' : (in_array($userSubmission['status'], ['reopened', 'returned_by_hod'], true) ? 'border-start border-4 border-warning' : 'border-start border-4 border-secondary') ?>">
+        <div class="card border-0 shadow-sm mb-4 <?= $isLockedReadOnly ? 'border-start border-4 border-success' : (in_array($userSubmission['status'], ['reopened', 'returned_by_hod', 'returned_by_jdr'], true) ? 'border-start border-4 border-warning' : 'border-start border-4 border-secondary') ?>">
             <div class="card-body p-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div class="d-flex align-items-center gap-3">
                     <span class="badge <?= $stMeta['badge'] ?> fs-7 px-3 py-2">
@@ -323,17 +336,25 @@ include __DIR__ . '/includes/header.php';
                         <span class="badge bg-secondary text-white p-2">
                             <i class="bi bi-archive-fill me-1"></i>Previous Year Report &mdash; Strictly Read-Only
                         </span>
-                    <?php elseif ($userSubmission['status'] === 'pending_hod'): ?>
+                    <?php elseif ($userSubmission['status'] === 'jdr_approved'): ?>
+                        <span class="badge bg-success-subtle text-success border border-success p-2">
+                            <i class="bi bi-patch-check-fill me-1"></i>Approved by JDR Incharge (Final)
+                        </span>
+                    <?php elseif ($userSubmission['status'] === 'returned_by_jdr'): ?>
+                        <span class="badge bg-danger-subtle text-danger border border-danger p-2">
+                            <i class="bi bi-arrow-counterclockwise me-1"></i>Returned by JDR Incharge &mdash; Revise &amp; Resubmit
+                        </span>
+                    <?php elseif ($userSubmission['status'] === 'pending_hod' || $userSubmission['status'] === 'submitted'): ?>
                         <span class="badge bg-warning-subtle text-warning-emphasis border border-warning p-2">
-                            <i class="bi bi-hourglass-split me-1"></i>Submitted to HOD &mdash; Locked Under Review
+                            <i class="bi bi-hourglass-split me-1"></i>Submitted to HOD / Incharge &mdash; Locked Under Review
                         </span>
                     <?php elseif ($userSubmission['status'] === 'forwarded_to_jdr'): ?>
-                        <span class="badge bg-success-subtle text-success border border-success p-2">
-                            <i class="bi bi-check2-all me-1"></i>Approved by HOD &amp; Forwarded to JDR
+                        <span class="badge bg-primary-subtle text-primary border border-primary p-2">
+                            <i class="bi bi-send-check-fill me-1"></i>With JDR Incharge for Final Approval
                         </span>
                     <?php elseif ($userSubmission['status'] === 'returned_by_hod'): ?>
                         <span class="badge bg-danger-subtle text-danger border border-danger p-2">
-                            <i class="bi bi-arrow-counterclockwise me-1"></i>Returned by HOD &mdash; Edit &amp; Resubmit
+                            <i class="bi bi-arrow-counterclockwise me-1"></i>Returned by HOD / Incharge &mdash; Edit &amp; Resubmit
                         </span>
                     <?php elseif ($isLockedReadOnly): ?>
                         <span class="badge bg-light text-secondary border p-2">
@@ -348,10 +369,37 @@ include __DIR__ . '/includes/header.php';
             </div>
         </div>
 
+        <?php if ($userSubmission['status'] === 'returned_by_jdr' && !empty($userSubmission['jdr_remarks'])): ?>
+            <div class="alert alert-danger border-danger shadow-sm mb-4">
+                <div class="fw-bold mb-1">
+                    <i class="bi bi-arrow-counterclockwise me-2"></i>Returned by JDR Incharge for Revision
+                    <?php if (!empty($userSubmission['jdr_reviewer_name'])): ?>
+                        <span class="fw-normal small">&mdash; <?= htmlspecialchars($userSubmission['jdr_reviewer_name']) ?></span>
+                    <?php endif; ?>
+                    <?php if (!empty($userSubmission['jdr_reviewed_at'])): ?>
+                        <span class="fw-normal small text-muted">(<?= format_datetime($userSubmission['jdr_reviewed_at']) ?>)</span>
+                    <?php endif; ?>
+                </div>
+                <div class="small text-dark bg-white rounded border p-2 px-3 mt-2">
+                    <?= nl2br(htmlspecialchars($userSubmission['jdr_remarks'])) ?>
+                </div>
+            </div>
+        <?php elseif ($userSubmission['status'] === 'jdr_approved' && !empty($userSubmission['jdr_remarks'])): ?>
+            <div class="alert alert-success border-success shadow-sm mb-4">
+                <div class="fw-bold mb-1">
+                    <i class="bi bi-patch-check-fill me-2"></i>JDR Incharge Approval Remarks
+                    <?php if (!empty($userSubmission['jdr_reviewer_name'])): ?>
+                        <span class="fw-normal small">&mdash; <?= htmlspecialchars($userSubmission['jdr_reviewer_name']) ?></span>
+                    <?php endif; ?>
+                </div>
+                <div class="small text-dark"><?= nl2br(htmlspecialchars($userSubmission['jdr_remarks'])) ?></div>
+            </div>
+        <?php endif; ?>
+
         <?php if ($userSubmission['status'] === 'returned_by_hod' && !empty($userSubmission['hod_remarks'])): ?>
             <div class="alert alert-danger border-danger shadow-sm mb-4">
                 <div class="fw-bold mb-1">
-                    <i class="bi bi-arrow-counterclockwise me-2"></i>Returned by HOD for Revision
+                    <i class="bi bi-arrow-counterclockwise me-2"></i>Returned by HOD / Incharge for Revision
                     <?php if (!empty($userSubmission['hod_reviewer_name'])): ?>
                         <span class="fw-normal small">&mdash; <?= htmlspecialchars($userSubmission['hod_reviewer_name']) ?></span>
                     <?php endif; ?>
@@ -363,10 +411,10 @@ include __DIR__ . '/includes/header.php';
                     <?= nl2br(htmlspecialchars($userSubmission['hod_remarks'])) ?>
                 </div>
             </div>
-        <?php elseif ($userSubmission['status'] === 'forwarded_to_jdr' && !empty($userSubmission['hod_remarks'])): ?>
-            <div class="alert alert-success border-success shadow-sm mb-4">
+        <?php elseif (in_array($userSubmission['status'], ['forwarded_to_jdr', 'jdr_approved'], true) && !empty($userSubmission['hod_remarks'])): ?>
+            <div class="alert alert-info border-info shadow-sm mb-4">
                 <div class="fw-bold mb-1">
-                    <i class="bi bi-check2-all me-2"></i>HOD Approval Remarks
+                    <i class="bi bi-check2-all me-2"></i>HOD / Incharge Forwarding Remarks
                     <?php if (!empty($userSubmission['hod_reviewer_name'])): ?>
                         <span class="fw-normal small">&mdash; <?= htmlspecialchars($userSubmission['hod_reviewer_name']) ?></span>
                     <?php endif; ?>
@@ -837,7 +885,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             }
 
-            if (form.checkValidity() && !confirm('Submit this report to your Department HOD for review? Editing will be locked while it is under HOD review.')) {
+            if (form.checkValidity() && !confirm(<?= $isJdrDeptUser ? "'Submit this report directly to the JDR Incharge for approval? Editing will be locked while under review.'" : "'Submit this report to your HOD / Incharge for review? Editing will be locked while it is under review.'" ?>)) {
                 e.preventDefault();
             }
         });

@@ -47,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // Prevent admin from locking themselves out of admin privileges
         if ($isEditingSelf) {
-            $role           = ROLE_JDR;
+            $role           = ROLE_ADMIN;
             $approvalStatus = 'approved';
             $isActive       = 1;
         } else {
@@ -55,7 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($role === ROLE_USER) {
                 $role = ROLE_NODAL;
             }
-            if (!in_array($role, [ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+            if (!in_array($role, [ROLE_ADMIN, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
                 $role = ROLE_NODAL;
             }
             if (!in_array($approvalStatus, ['pending', 'approved', 'rejected'], true)) {
@@ -72,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $error = 'Please enter a valid email address.';
         } elseif (in_array($role, [ROLE_HOD, ROLE_NODAL], true) && !$selectedDept) {
-            $error = 'Please select a Department for Nodal Officers and Heads of Department (HOD).';
+            $error = 'Please select a Department for Nodal Officers and HOD / Incharge accounts.';
         } elseif ($newPassword !== '' && strlen($newPassword) < 6) {
             $error = 'New password must be at least 6 characters long.';
         } elseif ($newPassword !== '' && $newPassword !== $confirmPass) {
@@ -264,9 +264,9 @@ include __DIR__ . '/includes/header.php';
                             <div class="col-md-6">
                                 <label class="form-label fw-semibold">Account Role</label>
                                 <?php if ($isEditingSelf): ?>
-                                    <input type="text" class="form-control bg-light" value="JDR (Administrator)" disabled>
-                                    <input type="hidden" name="role" value="JDR">
-                                    <div class="form-text">You cannot demote your own active JDR Admin account.</div>
+                                    <input type="text" class="form-control bg-light" value="Admin (Administrator)" disabled>
+                                    <input type="hidden" name="role" value="ADMIN">
+                                    <div class="form-text">You cannot demote your own active Admin account.</div>
                                 <?php else: ?>
                                     <?php
                                         $selectedRole = strtoupper($_POST['role'] ?? ($targetUser['role'] ?? ROLE_NODAL));
@@ -276,8 +276,9 @@ include __DIR__ . '/includes/header.php';
                                     ?>
                                     <select class="form-select" name="role">
                                         <option value="NODAL_OFFICER" <?= ($selectedRole === ROLE_NODAL) ? 'selected' : '' ?>>Nodal Officer (Fills &amp; Submits Dept Modules)</option>
-                                        <option value="HOD" <?= ($selectedRole === ROLE_HOD) ? 'selected' : '' ?>>HOD (Head of Department — Reviews &amp; Forwards)</option>
-                                        <option value="JDR" <?= ($selectedRole === ROLE_JDR) ? 'selected' : '' ?>>JDR (Administrator)</option>
+                                        <option value="HOD" <?= ($selectedRole === ROLE_HOD) ? 'selected' : '' ?>>HOD / Incharge (Reviews &amp; Forwards to JDR)</option>
+                                        <option value="JDR" <?= ($selectedRole === ROLE_JDR) ? 'selected' : '' ?>>JDR Incharge (Final Approver for All Depts)</option>
+                                        <option value="ADMIN" <?= ($selectedRole === ROLE_ADMIN) ? 'selected' : '' ?>>Admin (Full System Access)</option>
                                     </select>
                                 <?php endif; ?>
                             </div>

@@ -1,8 +1,10 @@
 <?php
 /**
  * Role-Based Dashboard
- * JDR Administrator: Overview of users, modules, Manage Form, View Submissions, and assignments.
- * Standard Users: View assigned modules and submission statuses.
+ * Admin (Administrator): Full overview of users, departments, annual years, modules, assignments, and submissions.
+ * JDR Incharge: Cross-department final approval queue (including direct submissions from the JDR department).
+ * HOD / Incharge: Review department Nodal Officer submissions, return or forward to JDR Incharge, and track JDR outcomes.
+ * Nodal Officer: Fill assigned department modules for the active calendar year and track HOD / JDR approval status.
  */
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
@@ -12,15 +14,23 @@ require_login();
 
 $user = get_current_user_data();
 $isAdmin = is_admin();
+$isJdr = is_jdr();
 $isHod = is_hod();
+$isJdrDeptUser = is_jdr_department(
+    isset($user['department_id']) ? (int)$user['department_id'] : null,
+    $user['department_code'] ?? null,
+    $user['department'] ?? null
+);
 $db = getDb();
 
 $currentYear   = get_current_annual_year();
 $currentYearId = $currentYear ? (int)$currentYear['id'] : 0;
 $previousReports = [];
 $hodPendingQueue = [];
-$hodStats = ['pending' => 0, 'returned' => 0, 'forwarded' => 0, 'nodal_count' => 0];
+$hodStats = ['pending' => 0, 'returned' => 0, 'forwarded' => 0, 'returned_jdr' => 0, 'jdr_approved' => 0, 'nodal_count' => 0];
 $hodDeptModules = [];
+$jdrQueue = [];
+$jdrStats = ['pending' => 0, 'returned' => 0, 'approved' => 0, 'total' => 0, 'direct_pending' => 0];
 
 if ($isAdmin) {
     $stats = get_admin_stats();
@@ -54,6 +64,68 @@ if ($isAdmin) {
     ");
     $stmtMods->execute([':cur_yid' => $currentYearId]);
     $allModules = $stmtMods->fetchAll();
+} elseif ($isJdr) {
+    $stmtJStats = $db->prepare("
+        SELECT s.status, d.code AS dept_code, d.name AS dept_name, COUNT(*) AS cnt
+        FROM form_submissions s
+        JOIN users u ON u.id = s.user_id
+        LEFT JOIN departments d ON d.id = u.department_id
+        WHERE s.annual_year_id = :yid
+          AND s.status IN ('forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved')
+        GROUP BY s.status, d.code, d.name
+    ");
+    $stmtJStats->execute([':yid' => $currentYearId]);
+    foreach ($stmtJStats->fetchAll() as $jr) {
+        $cnt = (int)$jr['cnt'];
+        $jdrStats['total'] += $cnt;
+        if ($jr['status'] === 'forwarded_to_jdr') {
+            $jdrStats['pending'] += $cnt;
+            if (is_jdr_department(null, $jr['dept_code'] ?? null, $jr['dept_name'] ?? null)) {
+                $jdrStats['direct_pending'] += $cnt;
+            }
+        } elseif ($jr['status'] === 'returned_by_jdr') {
+            $jdrStats['returned'] += $cnt;
+        } elseif ($jr['status'] === 'jdr_approved') {
+            $jdrStats['approved'] += $cnt;
+        }
+    }
+
+    $stmtJQueue = $db->prepare("
+        SELECT s.*,
+               u.full_name AS user_name, u.email AS user_email, u.department_id AS user_dept_id,
+               d.name AS dept_name, d.code AS dept_code,
+               m.name AS module_name, m.code AS module_code,
+               ay.year_label AS annual_year_label
+        FROM form_submissions s
+        JOIN users u ON u.id = s.user_id
+        LEFT JOIN departments d ON d.id = u.department_id
+        JOIN modules m ON m.id = s.module_id
+        LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
+        WHERE s.annual_year_id = :yid
+          AND s.status IN ('forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved')
+        ORDER BY
+            CASE s.status WHEN 'forwarded_to_jdr' THEN 0 WHEN 'returned_by_jdr' THEN 1 WHEN 'jdr_approved' THEN 2 ELSE 3 END ASC,
+            s.updated_at DESC
+        LIMIT 12
+    ");
+    $stmtJQueue->execute([':yid' => $currentYearId]);
+    $jdrQueue = $stmtJQueue->fetchAll();
+
+    $stmtPrev = $db->query("
+        SELECT s.id AS submission_id, s.module_id, s.annual_year_id, s.status, s.submitted_at, s.updated_at,
+               u.full_name AS user_name, d.name AS dept_name,
+               m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
+               ay.year_label AS annual_year_label
+        FROM form_submissions s
+        JOIN users u ON u.id = s.user_id
+        LEFT JOIN departments d ON d.id = u.department_id
+        JOIN annual_years ay ON ay.id = s.annual_year_id
+        JOIN modules m ON m.id = s.module_id
+        WHERE ay.is_current = 0
+          AND s.status IN ('forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved')
+        ORDER BY ay.year_label DESC, d.name ASC, m.name ASC
+    ");
+    $previousReports = $stmtPrev->fetchAll();
 } elseif ($isHod) {
     $hodDeptId = (int)($user['department_id'] ?? 0);
     if ($hodDeptId > 0) {
@@ -76,6 +148,10 @@ if ($isAdmin) {
                 $hodStats['returned'] += (int)$hr['cnt'];
             } elseif ($hr['status'] === 'forwarded_to_jdr') {
                 $hodStats['forwarded'] += (int)$hr['cnt'];
+            } elseif ($hr['status'] === 'returned_by_jdr') {
+                $hodStats['returned_jdr'] += (int)$hr['cnt'];
+            } elseif ($hr['status'] === 'jdr_approved') {
+                $hodStats['jdr_approved'] += (int)$hr['cnt'];
             }
         }
 
@@ -90,7 +166,15 @@ if ($isAdmin) {
             LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
             WHERE u.department_id = :did AND s.annual_year_id = :yid
             ORDER BY
-                CASE s.status WHEN 'pending_hod' THEN 0 WHEN 'submitted' THEN 1 WHEN 'returned_by_hod' THEN 2 WHEN 'forwarded_to_jdr' THEN 3 ELSE 4 END ASC,
+                CASE s.status
+                    WHEN 'pending_hod' THEN 0
+                    WHEN 'submitted' THEN 1
+                    WHEN 'returned_by_jdr' THEN 2
+                    WHEN 'returned_by_hod' THEN 3
+                    WHEN 'forwarded_to_jdr' THEN 4
+                    WHEN 'jdr_approved' THEN 5
+                    ELSE 6
+                END ASC,
                 s.updated_at DESC
             LIMIT 10
         ");
@@ -129,6 +213,7 @@ if ($isAdmin) {
         SELECT m.*,
                dma.assigned_at,
                d.name AS department_name,
+               d.code AS department_code,
                f.id AS form_id,
                f.status AS form_status,
                (SELECT COUNT(*) FROM form_fields ff WHERE ff.form_id = f.id AND ff.is_active = 1) AS fields_count,
@@ -137,6 +222,8 @@ if ($isAdmin) {
                fs.is_editable AS submission_editable,
                fs.hod_remarks AS hod_remarks,
                fs.hod_reviewed_at AS hod_reviewed_at,
+               fs.jdr_remarks AS jdr_remarks,
+               fs.jdr_reviewed_at AS jdr_reviewed_at,
                fs.submitted_at AS submitted_at,
                fs.updated_at AS last_updated_at,
                (SELECT COUNT(*)
@@ -192,11 +279,16 @@ include __DIR__ . '/includes/header.php';
         <div class="position-relative" style="z-index: 1;">
             <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                 <?php if ($isAdmin): ?>
-                    <span class="badge bg-danger bg-opacity-75 text-white text-uppercase"><i class="bi bi-shield-fill me-1"></i>JDR Administrator</span>
+                    <span class="badge bg-danger bg-opacity-75 text-white text-uppercase"><i class="bi bi-shield-fill me-1"></i>Administrator</span>
+                <?php elseif ($isJdr): ?>
+                    <span class="badge bg-warning text-dark text-uppercase"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
                 <?php elseif ($isHod): ?>
-                    <span class="badge bg-info bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-badge-fill me-1"></i>Head of Department (HOD)</span>
+                    <span class="badge bg-info bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-badge-fill me-1"></i>HOD / Incharge</span>
                 <?php else: ?>
                     <span class="badge bg-primary bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
+                    <?php if ($isJdrDeptUser): ?>
+                        <span class="badge bg-warning text-dark"><i class="bi bi-arrow-right-circle-fill me-1"></i>JDR Dept Direct</span>
+                    <?php endif; ?>
                 <?php endif; ?>
                 <?php if ($currentYear): ?>
                     <span class="badge bg-success text-white">
@@ -210,9 +302,14 @@ include __DIR__ . '/includes/header.php';
             </h2>
             <p class="text-white-50 mb-0 small">
                 <?php if ($isAdmin): ?>
-                    Approve Nodal Officers &amp; HODs, configure calendar years, manage department modules, and inspect forwarded reports.
+                    Approve accounts, configure calendar years, manage departments &amp; modules, assign modules, and oversee all submissions.
+                <?php elseif ($isJdr): ?>
+                    Final approval authority across all departments. Review forwarded reports and direct JDR department submissions, approve or return with remarks.
+                    <?php if (!empty($user['department'])): ?>
+                        &bull; <span class="text-white fw-semibold"><?= htmlspecialchars($user['department']) ?></span>
+                    <?php endif; ?>
                 <?php elseif ($isHod): ?>
-                    Review department submissions from Nodal Officers, return for revision with remarks, or approve &amp; forward to JDR.
+                    Review department submissions from Nodal Officers, return for revision with remarks, or approve &amp; forward to JDR Incharge.
                     <?php if (!empty($user['department'])): ?>
                         &bull; <span class="text-white fw-semibold"><?= htmlspecialchars($user['department']) ?></span>
                     <?php endif; ?>
@@ -220,6 +317,9 @@ include __DIR__ . '/includes/header.php';
                     <?= htmlspecialchars($user['designation'] ?: 'Nodal Officer') ?>
                     <?php if (!empty($user['department'])): ?>
                         &bull; <span class="text-white fw-semibold"><?= htmlspecialchars($user['department']) ?></span>
+                    <?php endif; ?>
+                    <?php if ($isJdrDeptUser): ?>
+                        &bull; <span class="text-warning-emphasis bg-warning bg-opacity-75 rounded px-1 small">Submissions route directly to JDR Incharge</span>
                     <?php endif; ?>
                 <?php endif; ?>
             </p>
@@ -238,6 +338,18 @@ include __DIR__ . '/includes/header.php';
                 </a>
                 <a href="<?= base_url('assignments.php') ?>" class="btn btn-primary btn-sm fw-semibold shadow-sm">
                     <i class="bi bi-building-check me-1"></i> Assign to Depts
+                </a>
+            </div>
+        <?php elseif ($isJdr): ?>
+            <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
+                <a href="<?= base_url('hod-reviews.php') ?>" class="btn btn-warning btn-sm fw-semibold">
+                    <i class="bi bi-patch-check-fill me-1"></i> JDR Approval Queue (<?= $jdrStats['pending'] ?>)
+                </a>
+                <a href="<?= base_url('hod-reviews.php?view=previous') ?>" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-archive-fill me-1"></i> Previous Reports
+                </a>
+                <a href="<?= base_url('profile.php') ?>" class="btn btn-light btn-sm fw-semibold">
+                    <i class="bi bi-person-circle me-1 text-primary"></i> My Profile
                 </a>
             </div>
         <?php elseif ($isHod): ?>
@@ -274,7 +386,7 @@ include __DIR__ . '/includes/header.php';
     <?php endif; ?>
 
     <?php if ($isAdmin): ?>
-        <!-- ================= JDR ADMIN VIEW ================= -->
+        <!-- ================= ADMINISTRATOR VIEW ================= -->
         <?php if (($stats['pending_users'] ?? 0) > 0): ?>
             <div class="alert alert-warning border-warning d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm mb-4">
                 <div class="d-flex align-items-center">
@@ -367,9 +479,13 @@ include __DIR__ . '/includes/header.php';
                             <div class="fs-3 fw-bold text-dark mt-1"><?= (int)($stats['current_year_submissions'] ?? $stats['total_submissions']) ?></div>
                             <div class="text-muted fs-8 mt-1">
                                 <i class="bi bi-calendar2-check text-info me-1"></i><?= $currentYear ? htmlspecialchars($currentYear['year_label']) : 'Current Year' ?>
-                                &bull; <span class="text-success fw-semibold"><?= (int)($stats['forwarded_jdr_count'] ?? 0) ?> forwarded</span>
+                                &bull; <span class="text-success fw-semibold"><?= (int)($stats['jdr_approved_count'] ?? 0) ?> approved</span>
+                                &bull; <span class="text-primary fw-semibold"><?= (int)($stats['forwarded_jdr_count'] ?? 0) ?> w/ JDR</span>
                                 <?php if ((int)($stats['pending_hod_count'] ?? 0) > 0): ?>
                                     &bull; <span class="text-warning-emphasis fw-semibold"><?= (int)$stats['pending_hod_count'] ?> w/ HOD</span>
+                                <?php endif; ?>
+                                <?php if ((int)($stats['returned_by_jdr_count'] ?? 0) > 0): ?>
+                                    &bull; <span class="text-danger fw-semibold"><?= (int)$stats['returned_by_jdr_count'] ?> JDR ret.</span>
                                 <?php endif; ?>
                             </div>
                         </div>
@@ -382,7 +498,7 @@ include __DIR__ . '/includes/header.php';
                             View Submissions &rarr;
                         </a>
                         <a href="<?= base_url('hod-reviews.php') ?>" class="text-decoration-none small text-secondary fw-semibold">
-                            HOD Queue &rarr;
+                            Review Queue &rarr;
                         </a>
                     </div>
                 </div>
@@ -516,8 +632,182 @@ include __DIR__ . '/includes/header.php';
             </div>
         </div>
 
+    <?php elseif ($isJdr): ?>
+        <!-- ================= JDR INCHARGE VIEW ================= -->
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Pending JDR Approval</div>
+                            <div class="fs-3 fw-bold text-warning-emphasis mt-1"><?= $jdrStats['pending'] ?></div>
+                            <?php if ($jdrStats['direct_pending'] > 0): ?>
+                                <div class="text-muted fs-9 mt-1"><i class="bi bi-arrow-right-circle text-warning me-1"></i><?= $jdrStats['direct_pending'] ?> direct from JDR Dept</div>
+                            <?php endif; ?>
+                        </div>
+                        <div class="stat-icon bg-warning bg-opacity-10 text-warning">
+                            <i class="bi bi-hourglass-split"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Returned by JDR</div>
+                            <div class="fs-3 fw-bold text-danger mt-1"><?= $jdrStats['returned'] ?></div>
+                        </div>
+                        <div class="stat-icon bg-danger bg-opacity-10 text-danger">
+                            <i class="bi bi-arrow-counterclockwise"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Approved by JDR</div>
+                            <div class="fs-3 fw-bold text-success mt-1"><?= $jdrStats['approved'] ?></div>
+                        </div>
+                        <div class="stat-icon bg-success bg-opacity-10 text-success">
+                            <i class="bi bi-patch-check-fill"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Total Sent to JDR</div>
+                            <div class="fs-3 fw-bold text-primary mt-1"><?= $jdrStats['total'] ?></div>
+                        </div>
+                        <div class="stat-icon bg-primary bg-opacity-10 text-primary">
+                            <i class="bi bi-inbox-fill"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card border-0 shadow-sm rounded-3 mb-4">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-patch-check-fill text-warning me-2"></i>JDR Final Approval Queue (<?= $currentYear ? htmlspecialchars($currentYear['year_label']) : 'Current' ?>)
+                </h6>
+                <a href="<?= base_url('hod-reviews.php') ?>" class="btn btn-sm btn-outline-primary">Open Full Queue</a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-arms align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Department / Route</th>
+                            <th>Nodal Officer</th>
+                            <th>Module</th>
+                            <th>Status</th>
+                            <th class="text-end">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php if (empty($jdrQueue)): ?>
+                            <tr>
+                                <td colspan="5" class="text-center py-4 text-muted small">
+                                    No submissions have been forwarded to JDR Incharge for this calendar year yet.
+                                </td>
+                            </tr>
+                        <?php else: ?>
+                            <?php foreach ($jdrQueue as $jq): ?>
+                                <?php
+                                    $jqMeta = get_submission_status_meta($jq['status']);
+                                    $isDirectJdr = is_jdr_department((int)($jq['user_dept_id'] ?? 0), $jq['dept_code'] ?? null, $jq['dept_name'] ?? null);
+                                    $needsJdrAct = ($jq['status'] === 'forwarded_to_jdr');
+                                ?>
+                                <tr>
+                                    <td>
+                                        <div class="fw-semibold text-dark small"><?= htmlspecialchars($jq['dept_name'] ?: 'Unassigned') ?></div>
+                                        <?php if ($isDirectJdr): ?>
+                                            <span class="badge arms-badge-jdr fs-9 mt-1"><i class="bi bi-arrow-right-circle me-1"></i>Direct from JDR Dept</span>
+                                        <?php else: ?>
+                                            <span class="badge bg-light text-secondary border fs-9 mt-1"><i class="bi bi-diagram-3 me-1"></i>Via HOD / Incharge</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <div class="fw-bold text-dark"><?= htmlspecialchars($jq['user_name']) ?></div>
+                                        <div class="text-muted fs-9"><?= htmlspecialchars($jq['user_email']) ?></div>
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold text-dark small"><?= htmlspecialchars($jq['module_name']) ?></div>
+                                    </td>
+                                    <td>
+                                        <span class="badge <?= $jqMeta['badge'] ?>">
+                                            <i class="bi <?= $jqMeta['icon'] ?> me-1"></i><?= $jqMeta['label'] ?>
+                                        </span>
+                                        <?php if ($jq['status'] === 'returned_by_jdr' && !empty($jq['jdr_remarks'])): ?>
+                                            <div class="text-danger fs-9 mt-1 text-truncate" style="max-width: 220px;" title="<?= htmlspecialchars($jq['jdr_remarks']) ?>">
+                                                <i class="bi bi-chat-left-text me-1"></i><?= htmlspecialchars($jq['jdr_remarks']) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-end">
+                                        <a href="<?= base_url('submission-details.php?id=' . (int)$jq['id']) ?>" class="btn btn-sm <?= $needsJdrAct ? 'btn-warning fw-semibold' : 'btn-outline-secondary' ?>">
+                                            <?= $needsJdrAct ? 'Review & Decide' : 'View' ?>
+                                        </a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Previous Year Archive for JDR Incharge -->
+        <div class="card border-0 shadow-sm rounded-3" id="previous-annual-reports">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-archive-fill text-secondary me-2"></i>Previous Year Approved &amp; Reviewed Reports (Read-Only)
+                </h6>
+                <span class="badge bg-light text-secondary border"><?= count($previousReports) ?> Archived</span>
+            </div>
+            <?php if (empty($previousReports)): ?>
+                <div class="card-body text-center py-4 text-muted small">No archived reports from previous calendar years yet.</div>
+            <?php else: ?>
+                <div class="table-responsive">
+                    <table class="table table-arms align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Year</th>
+                                <th>Department</th>
+                                <th>Nodal Officer</th>
+                                <th>Module</th>
+                                <th>Status</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($previousReports as $pr): ?>
+                                <?php $prMeta = get_submission_status_meta($pr['status']); ?>
+                                <tr>
+                                    <td><span class="badge bg-secondary text-white"><?= htmlspecialchars($pr['annual_year_label']) ?></span></td>
+                                    <td class="small"><?= htmlspecialchars($pr['dept_name'] ?: '—') ?></td>
+                                    <td class="fw-semibold text-dark small"><?= htmlspecialchars($pr['user_name']) ?></td>
+                                    <td class="small"><?= htmlspecialchars($pr['module_name']) ?></td>
+                                    <td><span class="badge <?= $prMeta['badge'] ?>"><?= $prMeta['label'] ?></span></td>
+                                    <td class="text-end">
+                                        <a href="<?= base_url('submission-details.php?id=' . (int)$pr['submission_id']) ?>" class="btn btn-sm btn-outline-primary">View</a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </div>
+
     <?php elseif ($isHod): ?>
-        <!-- ================= HOD (HEAD OF DEPARTMENT) VIEW ================= -->
+        <!-- ================= HOD / INCHARGE VIEW ================= -->
         <div class="row g-3 mb-4">
             <div class="col-6 col-lg-3">
                 <div class="stat-card">
@@ -537,7 +827,10 @@ include __DIR__ . '/includes/header.php';
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
                             <div class="text-muted fs-8 fw-semibold text-uppercase">Returned for Revision</div>
-                            <div class="fs-3 fw-bold text-danger mt-1"><?= $hodStats['returned'] ?></div>
+                            <div class="fs-3 fw-bold text-danger mt-1"><?= $hodStats['returned'] + $hodStats['returned_jdr'] ?></div>
+                            <?php if ($hodStats['returned_jdr'] > 0): ?>
+                                <div class="text-danger fs-9 mt-1"><?= $hodStats['returned_jdr'] ?> returned by JDR</div>
+                            <?php endif; ?>
                         </div>
                         <div class="stat-icon bg-danger bg-opacity-10 text-danger">
                             <i class="bi bi-arrow-counterclockwise"></i>
@@ -549,8 +842,9 @@ include __DIR__ . '/includes/header.php';
                 <div class="stat-card">
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
-                            <div class="text-muted fs-8 fw-semibold text-uppercase">Forwarded to JDR</div>
-                            <div class="fs-3 fw-bold text-success mt-1"><?= $hodStats['forwarded'] ?></div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">With / Approved by JDR</div>
+                            <div class="fs-3 fw-bold text-success mt-1"><?= $hodStats['forwarded'] + $hodStats['jdr_approved'] ?></div>
+                            <div class="text-muted fs-9 mt-1"><?= $hodStats['jdr_approved'] ?> approved &bull; <?= $hodStats['forwarded'] ?> pending JDR</div>
                         </div>
                         <div class="stat-icon bg-success bg-opacity-10 text-success">
                             <i class="bi bi-check2-all"></i>
@@ -588,7 +882,7 @@ include __DIR__ . '/includes/header.php';
                                 <tr>
                                     <th>Nodal Officer</th>
                                     <th>Module</th>
-                                    <th>Status</th>
+                                    <th>Status &amp; JDR Outcome</th>
                                     <th class="text-end">Action</th>
                                 </tr>
                             </thead>
@@ -617,6 +911,11 @@ include __DIR__ . '/includes/header.php';
                                                 <span class="badge <?= $hqMeta['badge'] ?>">
                                                     <i class="bi <?= $hqMeta['icon'] ?> me-1"></i><?= $hqMeta['label'] ?>
                                                 </span>
+                                                <?php if (!empty($hq['jdr_remarks'])): ?>
+                                                    <div class="fs-9 mt-1 <?= $hq['status'] === 'returned_by_jdr' ? 'text-danger' : 'text-success' ?>">
+                                                        <i class="bi bi-patch-check me-1"></i><strong>JDR:</strong> <?= htmlspecialchars($hq['jdr_remarks']) ?>
+                                                    </div>
+                                                <?php endif; ?>
                                             </td>
                                             <td class="text-end">
                                                 <a href="<?= base_url('submission-details.php?id=' . (int)$hq['id']) ?>" class="btn btn-sm <?= $needsAct ? 'btn-primary fw-semibold' : 'btn-outline-secondary' ?>">
@@ -658,7 +957,7 @@ include __DIR__ . '/includes/header.php';
             </div>
         </div>
 
-        <!-- Previous Year Archive for HOD -->
+        <!-- Previous Year Archive for HOD / Incharge -->
         <div class="card border-0 shadow-sm rounded-3" id="previous-annual-reports">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h6 class="fw-bold mb-0 text-dark">
@@ -721,14 +1020,21 @@ include __DIR__ . '/includes/header.php';
                         <?php if (!empty($user['department'])): ?>
                             (<strong><?= htmlspecialchars($user['department']) ?></strong>)
                         <?php endif; ?>.
-                        Previous years can be viewed read-only below or inside each module.
+                        <?php if ($isJdrDeptUser): ?>
+                            <span class="text-dark fw-semibold">As part of the JDR Department, your submissions route directly to the JDR Incharge for approval.</span>
+                        <?php else: ?>
+                            Submissions route to your HOD / Incharge first, then to the JDR Incharge for final approval.
+                        <?php endif; ?>
                     </p>
                 </div>
                 <?php if (!empty($user['department'])): ?>
-                    <div class="text-md-end">
+                    <div class="text-md-end d-flex flex-column align-items-md-end gap-1">
                         <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">
                             <i class="bi bi-building me-1"></i><?= htmlspecialchars($user['department']) ?>
                         </span>
+                        <?php if ($isJdrDeptUser): ?>
+                            <span class="badge arms-badge-jdr fs-9"><i class="bi bi-arrow-right-circle me-1"></i>Direct to JDR Incharge</span>
+                        <?php endif; ?>
                     </div>
                 <?php endif; ?>
             </div>
@@ -741,12 +1047,12 @@ include __DIR__ . '/includes/header.php';
                     <h5 class="fw-bold text-dark">No Modules Assigned to Your Department Yet</h5>
                     <p class="text-muted mb-3">
                         <?php if (empty($user['department_id'])): ?>
-                            Your account is not yet linked to a Department. Please ask the JDR Administrator to assign your profile to a Department.
+                            Your account is not yet linked to a Department. Please ask the Administrator to assign your profile to a Department.
                         <?php else: ?>
                             Your department (<strong><?= htmlspecialchars($user['department']) ?></strong>) currently has no reporting modules assigned.
                         <?php endif; ?>
                     </p>
-                    <span class="badge bg-light text-secondary border p-2">Please contact JDR Admin for department module assignment</span>
+                    <span class="badge bg-light text-secondary border p-2">Please contact Admin for department module assignment</span>
                 </div>
             </div>
         <?php else: ?>
@@ -764,12 +1070,21 @@ include __DIR__ . '/includes/header.php';
                         if (!$isPublished) {
                             $btnLabel = 'Form Not Published Yet';
                             $btnClass = 'btn-outline-secondary disabled';
-                        } elseif (in_array($subStatus, ['pending_hod', 'forwarded_to_jdr', 'submitted'], true) && (int)$mod['submission_editable'] === 0) {
-                            $btnLabel = $subStatus === 'pending_hod' ? 'View Submitted (With HOD)' : 'View Finalized Report';
+                        } elseif ($subStatus === 'jdr_approved') {
+                            $btnLabel = 'View (Approved by JDR)';
                             $btnClass = 'btn-outline-success';
+                        } elseif ($subStatus === 'returned_by_jdr') {
+                            $btnLabel = 'Revise & Resubmit (JDR Remarks)';
+                            $btnClass = 'btn-danger';
                         } elseif ($subStatus === 'returned_by_hod') {
                             $btnLabel = 'Revise & Resubmit to HOD';
                             $btnClass = 'btn-danger';
+                        } elseif ($subStatus === 'forwarded_to_jdr' && (int)$mod['submission_editable'] === 0) {
+                            $btnLabel = 'View (With JDR Incharge)';
+                            $btnClass = 'btn-outline-info';
+                        } elseif (in_array($subStatus, ['pending_hod', 'submitted'], true) && (int)$mod['submission_editable'] === 0) {
+                            $btnLabel = 'View (With HOD / Incharge)';
+                            $btnClass = 'btn-outline-primary';
                         } elseif ($subStatus === 'reopened') {
                             $btnLabel = 'Edit Reopened Submission';
                             $btnClass = 'btn-warning';
@@ -798,10 +1113,27 @@ include __DIR__ . '/includes/header.php';
                                 <h5 class="fw-bold text-dark mb-2"><?= htmlspecialchars($mod['name']) ?></h5>
                                 <p class="text-secondary small mb-3 flex-grow-1"><?= htmlspecialchars($mod['description'] ?? 'Module workspace enabled for your account.') ?></p>
 
+                                <?php if ($subStatus === 'returned_by_jdr' && !empty($mod['jdr_remarks'])): ?>
+                                    <div class="alert alert-danger py-2 px-3 small mb-3">
+                                        <div class="fw-bold"><i class="bi bi-patch-exclamation-fill me-1"></i>JDR Incharge Remarks (Revision Needed):</div>
+                                        <div><?= htmlspecialchars($mod['jdr_remarks']) ?></div>
+                                    </div>
+                                <?php elseif ($subStatus === 'jdr_approved' && !empty($mod['jdr_remarks'])): ?>
+                                    <div class="alert alert-success py-2 px-3 small mb-3">
+                                        <div class="fw-bold"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge Remarks:</div>
+                                        <div><?= htmlspecialchars($mod['jdr_remarks']) ?></div>
+                                    </div>
+                                <?php endif; ?>
+
                                 <?php if ($subStatus === 'returned_by_hod' && !empty($mod['hod_remarks'])): ?>
                                     <div class="alert alert-danger py-2 px-3 small mb-3">
-                                        <div class="fw-bold"><i class="bi bi-chat-left-text me-1"></i>HOD Remarks:</div>
+                                        <div class="fw-bold"><i class="bi bi-chat-left-text me-1"></i>HOD / Incharge Remarks:</div>
                                         <div><?= htmlspecialchars($mod['hod_remarks']) ?></div>
+                                    </div>
+                                <?php elseif (!empty($mod['hod_remarks']) && in_array($subStatus, ['forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved'], true)): ?>
+                                    <div class="alert alert-light border py-2 px-3 small mb-3">
+                                        <div class="fw-semibold text-secondary"><i class="bi bi-chat-left-text me-1"></i>HOD / Incharge Note:</div>
+                                        <div class="text-dark"><?= htmlspecialchars($mod['hod_remarks']) ?></div>
                                     </div>
                                 <?php endif; ?>
 

@@ -618,8 +618,8 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
             if ($hasUsers) {
                 $col = $pdo->query("SHOW COLUMNS FROM users LIKE 'role'")->fetch();
                 $type = strtolower((string)($col['Type'] ?? ''));
-                if ($type !== '' && (strpos($type, 'hod') === false || strpos($type, 'nodal_officer') === false)) {
-                    $pdo->exec("ALTER TABLE users MODIFY COLUMN role ENUM('JDR', 'HOD', 'NODAL_OFFICER', 'USER') NOT NULL DEFAULT 'NODAL_OFFICER'");
+                if ($type !== '' && (strpos($type, 'admin') === false || strpos($type, 'hod') === false || strpos($type, 'nodal_officer') === false)) {
+                    $pdo->exec("ALTER TABLE users MODIFY COLUMN role ENUM('ADMIN', 'JDR', 'HOD', 'NODAL_OFFICER', 'USER') NOT NULL DEFAULT 'NODAL_OFFICER'");
                 }
             }
         }
@@ -629,7 +629,7 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
             set_app_setting($pdo, 'roles_nodal_hod_v1', '1');
         }
 
-        // 2. HOD review columns & status values on form_submissions
+        // 2. HOD & JDR review columns & status values on form_submissions
         if ($driver === 'mysql') {
             $hasSubs = $pdo->query("SHOW TABLES LIKE 'form_submissions'")->rowCount() > 0;
             if ($hasSubs) {
@@ -646,9 +646,18 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
                 if (!isset($cols['hod_remarks'])) {
                     $pdo->exec("ALTER TABLE form_submissions ADD COLUMN hod_remarks TEXT NULL AFTER hod_reviewed_at");
                 }
+                if (!isset($cols['jdr_reviewed_by'])) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN jdr_reviewed_by INT UNSIGNED NULL AFTER hod_remarks");
+                }
+                if (!isset($cols['jdr_reviewed_at'])) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN jdr_reviewed_at DATETIME NULL AFTER jdr_reviewed_by");
+                }
+                if (!isset($cols['jdr_remarks'])) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN jdr_remarks TEXT NULL AFTER jdr_reviewed_at");
+                }
                 $statusType = strtolower((string)($cols['status']['Type'] ?? ''));
-                if ($statusType !== '' && (strpos($statusType, 'pending_hod') === false || strpos($statusType, 'forwarded_to_jdr') === false)) {
-                    $pdo->exec("ALTER TABLE form_submissions MODIFY COLUMN status ENUM('draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'submitted', 'reopened') NOT NULL DEFAULT 'draft'");
+                if ($statusType !== '' && (strpos($statusType, 'jdr_approved') === false || strpos($statusType, 'returned_by_jdr') === false || strpos($statusType, 'pending_hod') === false)) {
+                    $pdo->exec("ALTER TABLE form_submissions MODIFY COLUMN status ENUM('draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved', 'submitted', 'reopened') NOT NULL DEFAULT 'draft'");
                 }
             }
         } else {
@@ -666,6 +675,15 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
                 }
                 if (!in_array('hod_remarks', $cols, true)) {
                     $pdo->exec("ALTER TABLE form_submissions ADD COLUMN hod_remarks TEXT NULL");
+                }
+                if (!in_array('jdr_reviewed_by', $cols, true)) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN jdr_reviewed_by INTEGER NULL");
+                }
+                if (!in_array('jdr_reviewed_at', $cols, true)) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN jdr_reviewed_at DATETIME NULL");
+                }
+                if (!in_array('jdr_remarks', $cols, true)) {
+                    $pdo->exec("ALTER TABLE form_submissions ADD COLUMN jdr_remarks TEXT NULL");
                 }
             }
         }
@@ -692,6 +710,95 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
                 }
             }
             set_app_setting($pdo, 'calendar_years_v1', '1');
+        }
+
+        // 4. One-time migration separating System Admin (ADMIN) from JDR Incharge (JDR),
+        //    creating the JDR department (DEPT_JDR) and demo JDR-department Nodal Officer.
+        //    Guarded by app_settings flag so deleted records are NEVER recreated on refresh.
+        if (get_app_setting($pdo, 'roles_admin_jdr_v2') !== '1') {
+            $demoHash = password_hash('admin123', PASSWORD_DEFAULT);
+
+            // 4a. Ensure DEPT_JDR department exists
+            $stmtJdrDept = $pdo->prepare("SELECT id, name FROM departments WHERE UPPER(code) = :code OR UPPER(name) = 'JDR' LIMIT 1");
+            $stmtJdrDept->execute([':code' => DEPT_JDR_CODE]);
+            $jdrDeptRow = $stmtJdrDept->fetch();
+            if ($jdrDeptRow) {
+                $jdrDeptId = (int)$jdrDeptRow['id'];
+                $jdrDeptName = $jdrDeptRow['name'];
+            } else {
+                $stmtInsDept = $pdo->prepare("
+                    INSERT INTO departments (name, code, description, is_active, created_at, updated_at)
+                    VALUES ('JDR', :code, 'Joint Director of Research department & final approval office.', 1, :cat, :uat)
+                ");
+                $stmtInsDept->execute([':code' => DEPT_JDR_CODE, ':cat' => $now, ':uat' => $now]);
+                $jdrDeptId = (int)$pdo->lastInsertId();
+                $jdrDeptName = 'JDR';
+            }
+
+            // 4b. Link existing JDR account (jdr@iast.ac.in) to JDR department as JDR Incharge
+            $pdo->prepare("
+                UPDATE users
+                SET role = 'JDR',
+                    designation = 'JDR Incharge',
+                    department_id = :did,
+                    department = :dname,
+                    updated_at = :uat
+                WHERE LOWER(email) = 'jdr@iast.ac.in' OR role = 'JDR'
+            ")->execute([':did' => $jdrDeptId, ':dname' => $jdrDeptName, ':uat' => $now]);
+
+            // 4c. Ensure separate System Administrator account (admin@iast.ac.in) exists
+            $stmtAdminChk = $pdo->prepare("SELECT id FROM users WHERE LOWER(email) = 'admin@iast.ac.in' LIMIT 1");
+            $stmtAdminChk->execute();
+            $adminRow = $stmtAdminChk->fetch();
+            if ($adminRow) {
+                $adminUserId = (int)$adminRow['id'];
+                $pdo->prepare("UPDATE users SET role = 'ADMIN', is_active = 1, approval_status = 'approved', updated_at = :uat WHERE id = :id")
+                    ->execute([':uat' => $now, ':id' => $adminUserId]);
+            } else {
+                $stmtInsAdmin = $pdo->prepare("
+                    INSERT INTO users (role, full_name, email, password_hash, designation, department_id, department, is_active, approval_status, created_at, updated_at)
+                    VALUES ('ADMIN', 'System Administrator', 'admin@iast.ac.in', :pass, 'Portal Administrator', NULL, NULL, 1, 'approved', :cat, :uat)
+                ");
+                $stmtInsAdmin->execute([':pass' => $demoHash, ':cat' => $now, ':uat' => $now]);
+                $adminUserId = (int)$pdo->lastInsertId();
+            }
+
+            // 4d. Ensure demo Nodal Officer for JDR department exists (routes directly to JDR Incharge)
+            $stmtJdrNodalChk = $pdo->prepare("SELECT id FROM users WHERE LOWER(email) = 'nodal.jdr@iast.ac.in' LIMIT 1");
+            $stmtJdrNodalChk->execute();
+            if (!$stmtJdrNodalChk->fetch()) {
+                $stmtInsNodal = $pdo->prepare("
+                    INSERT INTO users (role, full_name, email, password_hash, designation, department_id, department, is_active, approval_status, approved_by, approved_at, created_at, updated_at)
+                    VALUES ('NODAL_OFFICER', 'Dr. Kavita Mehta', 'nodal.jdr@iast.ac.in', :pass, 'Nodal Officer (JDR)', :did, :dname, 1, 'approved', :aby, :aat, :cat, :uat)
+                ");
+                $stmtInsNodal->execute([
+                    ':pass'  => $demoHash,
+                    ':did'   => $jdrDeptId,
+                    ':dname' => $jdrDeptName,
+                    ':aby'   => $adminUserId,
+                    ':aat'   => $now,
+                    ':cat'   => $now,
+                    ':uat'   => $now,
+                ]);
+            }
+
+            // 4e. Assign active module(s) with published forms to DEPT_JDR (initial migration only)
+            $hasDma = ($driver === 'mysql')
+                ? ($pdo->query("SHOW TABLES LIKE 'department_module_assignments'")->rowCount() > 0)
+                : (bool)$pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='department_module_assignments'")->fetchColumn();
+            if ($hasDma) {
+                $modIds = $pdo->query("SELECT id FROM modules WHERE is_active = 1 ORDER BY id ASC LIMIT 2")->fetchAll(PDO::FETCH_COLUMN);
+                $stmtChkDma = $pdo->prepare("SELECT id FROM department_module_assignments WHERE department_id = :did AND module_id = :mid LIMIT 1");
+                $stmtInsDma = $pdo->prepare("INSERT INTO department_module_assignments (department_id, module_id, assigned_by, assigned_at) VALUES (:did, :mid, :aby, :aat)");
+                foreach ($modIds as $mid) {
+                    $stmtChkDma->execute([':did' => $jdrDeptId, ':mid' => (int)$mid]);
+                    if (!$stmtChkDma->fetch()) {
+                        $stmtInsDma->execute([':did' => $jdrDeptId, ':mid' => (int)$mid, ':aby' => $adminUserId, ':aat' => $now]);
+                    }
+                }
+            }
+
+            set_app_setting($pdo, 'roles_admin_jdr_v2', '1');
         }
     } catch (Throwable $e) {
         error_log("Workflow/Calendar Migration Notice: " . $e->getMessage());
@@ -779,11 +886,12 @@ function initSqliteSchema(PDO $pdo): void {
 
         $pdo->exec("
         INSERT OR IGNORE INTO users (id, role, full_name, email, password_hash, designation) VALUES 
-        (1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '{$passHash}', 'Joint Director of Research (Admin)'),
+        (1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '{$passHash}', 'JDR Incharge'),
         (2, 'NODAL_OFFICER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '{$passHash}', 'Associate Professor (Computer Science)'),
         (3, 'NODAL_OFFICER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '{$passHash}', 'Professor (Mechanical Engineering)'),
         (4, 'NODAL_OFFICER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '{$passHash}', 'Senior Research Scientist'),
-        (5, 'HOD', 'Dr. Sunita Verma', 'hod.cse@iast.ac.in', '{$passHash}', 'Head of Department (Computer Science)');
+        (5, 'HOD', 'Dr. Sunita Verma', 'hod.cse@iast.ac.in', '{$passHash}', 'HOD / Incharge (Computer Science)'),
+        (6, 'ADMIN', 'System Administrator', 'admin@iast.ac.in', '{$passHash}', 'Portal Administrator');
 
         INSERT OR IGNORE INTO modules (id, code, name, description, icon) VALUES 
         (1, 'MOD_REPORTS', 'Institutional Introduction & Overview', 'Executive summary, leadership statement, and vision narrative.', 'bi-journal-richtext'),
@@ -953,7 +1061,7 @@ function migrateLegacyModuleForms(PDO $pdo, string $driver): void {
         }
 
         $now = date('Y-m-d H:i:s');
-        $adminId = $pdo->query("SELECT id FROM users WHERE role = 'JDR' ORDER BY id ASC LIMIT 1")->fetchColumn() ?: null;
+        $adminId = $pdo->query("SELECT id FROM users WHERE role IN ('ADMIN', 'JDR') ORDER BY CASE role WHEN 'ADMIN' THEN 0 ELSE 1 END, id ASC LIMIT 1")->fetchColumn() ?: null;
 
         foreach ($modulesToMigrate as $mod) {
             $mid = (int)$mod['id'];

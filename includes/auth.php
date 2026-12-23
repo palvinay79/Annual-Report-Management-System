@@ -21,10 +21,12 @@ function is_logged_in(): bool {
 
 function get_role_label(string $role): string {
     switch ($role) {
+        case ROLE_ADMIN:
+            return 'Admin (Administrator)';
         case ROLE_JDR:
-            return 'JDR (Administrator)';
+            return 'JDR Incharge';
         case ROLE_HOD:
-            return 'HOD (Head of Department)';
+            return 'HOD / Incharge';
         case ROLE_NODAL:
         case ROLE_USER:
         default:
@@ -33,6 +35,10 @@ function get_role_label(string $role): string {
 }
 
 function is_admin(): bool {
+    return is_logged_in() && ($_SESSION['user_role'] ?? '') === ROLE_ADMIN;
+}
+
+function is_jdr(): bool {
     return is_logged_in() && ($_SESSION['user_role'] ?? '') === ROLE_JDR;
 }
 
@@ -132,7 +138,39 @@ function require_admin(): void {
         include __DIR__ . '/header.php';
         echo '<div class="container py-5"><div class="alert alert-danger shadow-sm">
                 <h4 class="alert-heading"><i class="bi bi-shield-lock-fill me-2"></i>Access Restricted</h4>
-                <p>Only the JDR Administrator can access this management section.</p>
+                <p>Only the System Administrator can access this management section.</p>
+                <hr>
+                <a href="' . base_url('dashboard.php') . '" class="btn btn-primary"><i class="bi bi-arrow-left me-1"></i>Return to Dashboard</a>
+              </div></div>';
+        include __DIR__ . '/footer.php';
+        exit;
+    }
+}
+
+function require_jdr_or_admin(): void {
+    require_login();
+    if (!is_admin() && !is_jdr()) {
+        http_response_code(403);
+        include __DIR__ . '/header.php';
+        echo '<div class="container py-5"><div class="alert alert-danger shadow-sm">
+                <h4 class="alert-heading"><i class="bi bi-shield-lock-fill me-2"></i>Access Restricted</h4>
+                <p>Only the JDR Incharge or System Administrator can access this section.</p>
+                <hr>
+                <a href="' . base_url('dashboard.php') . '" class="btn btn-primary"><i class="bi bi-arrow-left me-1"></i>Return to Dashboard</a>
+              </div></div>';
+        include __DIR__ . '/footer.php';
+        exit;
+    }
+}
+
+function require_reviewer(): void {
+    require_login();
+    if (!is_admin() && !is_jdr() && !is_hod()) {
+        http_response_code(403);
+        include __DIR__ . '/header.php';
+        echo '<div class="container py-5"><div class="alert alert-danger shadow-sm">
+                <h4 class="alert-heading"><i class="bi bi-shield-lock-fill me-2"></i>Access Restricted</h4>
+                <p>Only a Department HOD / Incharge, JDR Incharge, or System Administrator can access the review panel.</p>
                 <hr>
                 <a href="' . base_url('dashboard.php') . '" class="btn btn-primary"><i class="bi bi-arrow-left me-1"></i>Return to Dashboard</a>
               </div></div>';
@@ -142,19 +180,7 @@ function require_admin(): void {
 }
 
 function require_hod_or_admin(): void {
-    require_login();
-    if (!is_admin() && !is_hod()) {
-        http_response_code(403);
-        include __DIR__ . '/header.php';
-        echo '<div class="container py-5"><div class="alert alert-danger shadow-sm">
-                <h4 class="alert-heading"><i class="bi bi-shield-lock-fill me-2"></i>Access Restricted</h4>
-                <p>Only a Head of Department (HOD) or JDR Administrator can access the review panel.</p>
-                <hr>
-                <a href="' . base_url('dashboard.php') . '" class="btn btn-primary"><i class="bi bi-arrow-left me-1"></i>Return to Dashboard</a>
-              </div></div>';
-        include __DIR__ . '/footer.php';
-        exit;
-    }
+    require_reviewer();
 }
 
 function verify_user_password(string $plainPassword, array $user): bool {
@@ -174,13 +200,13 @@ function get_user_login_block_reason(array $user): ?string {
     $isActive = (int)($user['is_active'] ?? 1);
 
     if ($approval === 'pending') {
-        return 'Your account is pending approval by the JDR Administrator. You will be able to sign in once your registration is approved.';
+        return 'Your account is pending approval by the Administrator. You will be able to sign in once your registration is approved.';
     }
     if ($approval === 'rejected') {
-        return 'Your registration request was declined by the JDR Administrator. Please contact your administrator for details.';
+        return 'Your registration request was declined by the Administrator. Please contact your administrator for details.';
     }
     if ($isActive !== 1) {
-        return 'Your account is currently deactivated. Please contact the JDR Administrator.';
+        return 'Your account is currently deactivated. Please contact the Administrator.';
     }
     return null;
 }

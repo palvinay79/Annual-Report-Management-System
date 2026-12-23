@@ -51,10 +51,10 @@ CREATE TABLE departments (
     updated_at DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 3. Users Table (JDR Admin, HOD, and Nodal Officers belong to a Department)
+-- 3. Users Table (System Admin, JDR Incharge, HOD / Incharge, and Nodal Officers)
 CREATE TABLE users (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    role ENUM('JDR', 'HOD', 'NODAL_OFFICER', 'USER') NOT NULL DEFAULT 'NODAL_OFFICER',
+    role ENUM('ADMIN', 'JDR', 'HOD', 'NODAL_OFFICER', 'USER') NOT NULL DEFAULT 'NODAL_OFFICER',
     full_name VARCHAR(150) NOT NULL,
     email VARCHAR(150) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
@@ -144,19 +144,22 @@ CREATE TABLE form_fields (
     CONSTRAINT fk_ff_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 6. Form Submissions (User responses per module/form/calendar year with HOD review trail)
+-- 6. Form Submissions (User responses per module/form/calendar year with HOD & JDR review trail)
 CREATE TABLE form_submissions (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     form_id INT UNSIGNED NOT NULL,
     module_id INT UNSIGNED NOT NULL,
     user_id INT UNSIGNED NOT NULL,
     annual_year_id INT UNSIGNED NULL,
-    status ENUM('draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'submitted', 'reopened') NOT NULL DEFAULT 'draft',
+    status ENUM('draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved', 'submitted', 'reopened') NOT NULL DEFAULT 'draft',
     is_editable TINYINT(1) NOT NULL DEFAULT 1,
     submitted_at DATETIME NULL,
     hod_reviewed_by INT UNSIGNED NULL,
     hod_reviewed_at DATETIME NULL,
     hod_remarks TEXT NULL,
+    jdr_reviewed_by INT UNSIGNED NULL,
+    jdr_reviewed_at DATETIME NULL,
+    jdr_remarks TEXT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_fs_module (module_id),
@@ -206,7 +209,8 @@ INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES
 ('departments_initialized', '1', NOW()),
 ('annual_years_initialized', '1', NOW()),
 ('roles_nodal_hod_v1', '1', NOW()),
-('calendar_years_v1', '1', NOW());
+('calendar_years_v1', '1', NOW()),
+('roles_admin_jdr_v2', '1', NOW());
 
 INSERT INTO annual_years (id, year_label, start_date, end_date, is_current, is_active) VALUES
 (1, '2024', '2024-01-01', '2024-12-31', 0, 1),
@@ -217,14 +221,17 @@ INSERT INTO departments (id, name, code, description) VALUES
 (1, 'Computer Science & Engineering', 'DEPT_CSE', 'Computing systems, AI, and software engineering.'),
 (2, 'Mechanical Engineering', 'DEPT_MECH', 'Thermal sciences, robotics, and manufacturing.'),
 (3, 'Applied Research & Sciences', 'DEPT_ARS', 'Interdisciplinary scientific research and patents.'),
-(4, 'Directorate of Research', 'DEPT_DOR', 'Central annual report coordination and governance.');
+(4, 'Directorate of Research', 'DEPT_DOR', 'Central annual report coordination and governance.'),
+(5, 'JDR', 'DEPT_JDR', 'Joint Director of Research department & final approval office.');
 
 INSERT INTO users (id, role, full_name, email, password_hash, designation, department_id, department) VALUES
-(1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Joint Director of Research (Admin)', 4, 'Directorate of Research'),
+(1, 'JDR', 'Prof. Arvind Deshmukh', 'jdr@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'JDR Incharge', 5, 'JDR'),
 (2, 'NODAL_OFFICER', 'Dr. Ananya Sharma', 'ananya@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Computer Science)', 1, 'Computer Science & Engineering'),
 (3, 'NODAL_OFFICER', 'Prof. Rajesh Khanna', 'rajesh@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Mechanical Engineering)', 2, 'Mechanical Engineering'),
 (4, 'NODAL_OFFICER', 'Dr. Vikramaditya Roy', 'vikram@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (Applied Research)', 3, 'Applied Research & Sciences'),
-(5, 'HOD', 'Dr. Sunita Verma', 'hod.cse@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Head of Department (Computer Science)', 1, 'Computer Science & Engineering');
+(5, 'HOD', 'Dr. Sunita Verma', 'hod.cse@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'HOD / Incharge (Computer Science)', 1, 'Computer Science & Engineering'),
+(6, 'ADMIN', 'System Administrator', 'admin@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Portal Administrator', NULL, NULL),
+(7, 'NODAL_OFFICER', 'Dr. Kavita Mehta', 'nodal.jdr@iast.ac.in', '$2y$10$wKqC.fH/d7F8iFwzN6h5dO7m0i9Qe5I2C8uY2xL4wY9Q7uFq9oZ2m', 'Nodal Officer (JDR)', 5, 'JDR');
 
 INSERT INTO modules (id, code, name, description, icon) VALUES
 (1, 'MOD_REPORTS', 'Institutional Introduction & Overview', 'Executive summary, leadership statement, and vision narrative.', 'bi-journal-richtext'),
@@ -234,12 +241,14 @@ INSERT INTO modules (id, code, name, description, icon) VALUES
 (5, 'MOD_INFRA', 'Infrastructure & Capital Projects', 'Laboratories, computing clusters, equipment additions, and expansions.', 'bi-buildings-fill');
 
 INSERT INTO department_module_assignments (department_id, module_id, assigned_by) VALUES
-(1, 1, 1),
-(1, 2, 1),
-(1, 4, 1),
-(2, 1, 1),
-(2, 3, 1),
-(3, 2, 1);
+(1, 1, 6),
+(1, 2, 6),
+(1, 4, 6),
+(2, 1, 6),
+(2, 3, 6),
+(3, 2, 6),
+(5, 1, 6),
+(5, 2, 6);
 
 INSERT INTO forms (id, module_id, title, description, status, created_by, published_at) VALUES
 (1, 1, 'Institutional Introduction & Executive Summary Form', 'Provide your department/unit executive overview, milestones, and reporting period metadata.', 'published', 1, NOW()),

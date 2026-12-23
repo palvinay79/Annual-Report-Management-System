@@ -1,6 +1,6 @@
 <?php
 /**
- * Admin Submission Management (JDR Admin Only)
+ * Admin Submission Management (Admin Only)
  * Search, filter, sort, inspect, reopen/lock, and export submissions (individual, bulk, or all) as DOCX.
  */
 require_once __DIR__ . '/includes/auth.php';
@@ -106,7 +106,7 @@ if ($search !== '') {
     }
 }
 
-if (in_array($status, ['draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'submitted', 'reopened'], true)) {
+if (in_array($status, ['draft', 'pending_hod', 'returned_by_hod', 'forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved', 'submitted', 'reopened'], true)) {
     $where[] = 's.status = :status';
     $params[':status'] = $status;
 }
@@ -127,13 +127,15 @@ $sql = "
            d.name AS department_name,
            m.name AS module_name, m.code AS module_code,
            ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current,
-           hod.full_name AS hod_reviewer_name
+           hod.full_name AS hod_reviewer_name,
+           jdr.full_name AS jdr_reviewer_name
     FROM form_submissions s
     JOIN users u ON s.user_id = u.id
     LEFT JOIN departments d ON d.id = u.department_id
     JOIN modules m ON s.module_id = m.id
     LEFT JOIN annual_years ay ON s.annual_year_id = ay.id
     LEFT JOIN users hod ON hod.id = s.hod_reviewed_by
+    LEFT JOIN users jdr ON jdr.id = s.jdr_reviewed_by
     WHERE " . implode(' AND ', $where) . "
     ORDER BY {$orderColSql} {$sortDir}, s.id DESC
 ";
@@ -254,12 +256,13 @@ include __DIR__ . '/includes/header.php';
                     <label class="form-label fs-8 fw-semibold text-muted mb-1">Status</label>
                     <select class="form-select form-select-sm" name="status">
                         <option value="">All Statuses</option>
-                        <option value="forwarded_to_jdr" <?= $status === 'forwarded_to_jdr' ? 'selected' : '' ?>>Forwarded to JDR</option>
-                        <option value="pending_hod" <?= $status === 'pending_hod' ? 'selected' : '' ?>>Pending HOD Review</option>
-                        <option value="returned_by_hod" <?= $status === 'returned_by_hod' ? 'selected' : '' ?>>Returned for Revision</option>
+                        <option value="jdr_approved" <?= $status === 'jdr_approved' ? 'selected' : '' ?>>Approved by JDR</option>
+                        <option value="returned_by_jdr" <?= $status === 'returned_by_jdr' ? 'selected' : '' ?>>Returned by JDR</option>
+                        <option value="forwarded_to_jdr" <?= $status === 'forwarded_to_jdr' ? 'selected' : '' ?>>Pending JDR Approval</option>
+                        <option value="pending_hod" <?= $status === 'pending_hod' ? 'selected' : '' ?>>Pending HOD / Incharge</option>
+                        <option value="returned_by_hod" <?= $status === 'returned_by_hod' ? 'selected' : '' ?>>Returned by HOD / Incharge</option>
                         <option value="draft" <?= $status === 'draft' ? 'selected' : '' ?>>Draft</option>
                         <option value="reopened" <?= $status === 'reopened' ? 'selected' : '' ?>>Reopened</option>
-                        <option value="submitted" <?= $status === 'submitted' ? 'selected' : '' ?>>Submitted (Legacy)</option>
                     </select>
                 </div>
 
@@ -388,6 +391,14 @@ include __DIR__ . '/includes/header.php';
                                     <?php if (!empty($s['hod_remarks'])): ?>
                                         <div class="text-secondary fs-9 text-truncate" style="max-width: 170px;" title="<?= htmlspecialchars($s['hod_remarks']) ?>">
                                             "<?= htmlspecialchars($s['hod_remarks']) ?>"
+                                        </div>
+                                    <?php endif; ?>
+                                    <?php if (!empty($s['jdr_reviewer_name'])): ?>
+                                        <div class="text-warning-emphasis fs-9 mt-1">JDR: <?= htmlspecialchars($s['jdr_reviewer_name']) ?></div>
+                                    <?php endif; ?>
+                                    <?php if (!empty($s['jdr_remarks'])): ?>
+                                        <div class="text-secondary fs-9 text-truncate" style="max-width: 170px;" title="<?= htmlspecialchars($s['jdr_remarks']) ?>">
+                                            "<?= htmlspecialchars($s['jdr_remarks']) ?>"
                                         </div>
                                     <?php endif; ?>
                                 </td>

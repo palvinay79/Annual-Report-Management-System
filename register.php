@@ -1,7 +1,7 @@
 <?php
 /**
  * User Self-Registration Page
- * Users register under an institutional Department; accounts remain in 'pending' status until approved by JDR Admin.
+ * Users register under an institutional Department (including JDR); accounts remain in 'pending' status until approved by Admin.
  */
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
@@ -50,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'A valid Email Address is required.';
         }
         if (!in_array($formData['role'], [ROLE_NODAL, ROLE_HOD], true)) {
-            $errors[] = 'Please choose whether you are registering as a Nodal Officer or Head of Department (HOD).';
+            $errors[] = 'Please choose whether you are registering as a Nodal Officer or HOD / Incharge.';
         }
 
         $selectedDept = null;
@@ -82,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 if ($existing) {
                     if (($existing['approval_status'] ?? 'approved') === 'pending') {
-                        $errors[] = 'An account with this email is already registered and awaiting JDR Administrator approval.';
+                        $errors[] = 'An account with this email is already registered and awaiting Administrator approval.';
                     } else {
                         $errors[] = 'An account with this email address already exists. Please sign in instead.';
                     }
@@ -136,12 +136,15 @@ $csrfToken = get_csrf_token();
                         <i class="bi bi-person-plus-fill fs-4"></i>
                     </div>
                     <h4 class="fw-bold mb-1">Create Staff Account</h4>
-                    <p class="text-white-50 small mb-0"><?= APP_NAME ?> &bull; Registration requires JDR Administrator Approval</p>
+                    <p class="text-white-50 small mb-0"><?= APP_NAME ?> &bull; Registration requires Administrator Approval</p>
                 </div>
 
                 <div class="card-body p-4 p-md-5 bg-white">
                     <?php if ($success): ?>
-                        <?php $registeredRoleLabel = get_role_label($formData['role']); ?>
+                        <?php
+                            $registeredRoleLabel = get_role_label($formData['role']);
+                            $isJdrDeptReg = is_jdr_department((int)$formData['department_id']);
+                        ?>
                         <div class="text-center py-3">
                             <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success-subtle text-success mb-3" style="width: 64px; height: 64px;">
                                 <i class="bi bi-check-circle-fill fs-2"></i>
@@ -151,15 +154,17 @@ $csrfToken = get_csrf_token();
                                 Thank you, <strong><?= htmlspecialchars($formData['full_name']) ?></strong>. Your
                                 <strong><?= htmlspecialchars($registeredRoleLabel) ?></strong> account under
                                 <strong><?= htmlspecialchars($formData['department'] ?: 'your selected department') ?></strong> is currently
-                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25">Pending JDR Approval</span>.
+                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25">Pending Admin Approval</span>.
                             </p>
                             <div class="alert alert-info text-start small mb-4">
                                 <i class="bi bi-info-circle-fill me-2"></i>
-                                Once approved by the JDR Administrator, you can sign in using <strong><?= htmlspecialchars($formData['email']) ?></strong>
+                                Once approved by the Administrator, you can sign in using <strong><?= htmlspecialchars($formData['email']) ?></strong>
                                 <?php if ($formData['role'] === ROLE_HOD): ?>
-                                    and review, return for revision, or approve &amp; forward submissions from Nodal Officers in your department.
+                                    and review, return for revision, or approve &amp; forward submissions from Nodal Officers in your department to the JDR Incharge.
+                                <?php elseif ($isJdrDeptReg): ?>
+                                    and fill out &amp; submit JDR department modules directly to the JDR Incharge for approval.
                                 <?php else: ?>
-                                    and fill out &amp; submit the annual reporting modules assigned to your department for your HOD's review.
+                                    and fill out &amp; submit the annual reporting modules assigned to your department for your HOD / Incharge's review.
                                 <?php endif; ?>
                             </div>
                             <a href="<?= base_url('login.php') ?>" class="btn btn-primary px-4 py-2 fw-semibold">
@@ -194,7 +199,7 @@ $csrfToken = get_csrf_token();
                                                 <i class="bi bi-person-workspace fs-5 arms-role-icon"></i>
                                                 <span>Nodal Officer</span>
                                             </div>
-                                            <div class="small fw-normal arms-role-desc">Fill &amp; submit department modules for HOD review</div>
+                                            <div class="small fw-normal arms-role-desc">Fill &amp; submit department modules (JDR dept sends directly to JDR)</div>
                                         </label>
                                     </div>
                                     <div class="col-sm-6">
@@ -202,9 +207,9 @@ $csrfToken = get_csrf_token();
                                         <label class="arms-role-option" for="role-hod">
                                             <div class="d-flex align-items-center gap-2 fw-bold mb-1">
                                                 <i class="bi bi-person-badge-fill fs-5 arms-role-icon"></i>
-                                                <span>HOD (Dept Head)</span>
+                                                <span>HOD / Incharge</span>
                                             </div>
-                                            <div class="small fw-normal arms-role-desc">Review, return with remarks, or forward to JDR</div>
+                                            <div class="small fw-normal arms-role-desc">Review, return with remarks, or forward to JDR Incharge</div>
                                         </label>
                                     </div>
                                 </div>
@@ -231,7 +236,7 @@ $csrfToken = get_csrf_token();
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <div class="form-text fs-9">Links your account to your department's modules &amp; workflow.</div>
+                                    <div class="form-text fs-9">Selecting <strong>JDR</strong> routes Nodal Officer submissions directly to JDR Incharge.</div>
                                 </div>
 
                                 <div class="col-md-6">
@@ -257,7 +262,7 @@ $csrfToken = get_csrf_token();
 
                             <div class="alert alert-light border small text-muted mt-3 mb-4">
                                 <i class="bi bi-shield-check text-primary me-1"></i>
-                                All <strong>Nodal Officer</strong> and <strong>HOD</strong> registrations are routed to the <strong>JDR Administrator</strong> for approval before sign-in is enabled.
+                                All <strong>Nodal Officer</strong> and <strong>HOD / Incharge</strong> registrations are routed to the <strong>Administrator</strong> for approval before sign-in is enabled.
                             </div>
 
                             <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold shadow-sm mb-3">

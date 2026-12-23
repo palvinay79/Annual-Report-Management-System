@@ -201,9 +201,11 @@ include __DIR__ . '/includes/header.php';
                     <h5 class="fw-bold mb-1"><?= htmlspecialchars($profile['full_name'] ?? '') ?></h5>
                     <p class="text-white-50 small mb-2"><?= htmlspecialchars($profile['designation'] ?: get_role_label($profile['role'] ?? ROLE_NODAL)) ?></p>
                     <?php if ($isAdmin): ?>
-                        <span class="badge bg-danger bg-opacity-75 text-white"><i class="bi bi-shield-fill me-1"></i>JDR Administrator</span>
+                        <span class="badge bg-danger bg-opacity-75 text-white"><i class="bi bi-shield-fill me-1"></i>Administrator</span>
+                    <?php elseif (($profile['role'] ?? '') === ROLE_JDR): ?>
+                        <span class="badge bg-warning text-dark"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
                     <?php elseif (($profile['role'] ?? '') === ROLE_HOD): ?>
-                        <span class="badge bg-info bg-opacity-75 text-white"><i class="bi bi-person-badge-fill me-1"></i>Head of Department (HOD)</span>
+                        <span class="badge bg-info bg-opacity-75 text-white"><i class="bi bi-person-badge-fill me-1"></i>HOD / Incharge</span>
                     <?php else: ?>
                         <span class="badge bg-primary bg-opacity-75 text-white"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
                     <?php endif; ?>
@@ -296,7 +298,7 @@ include __DIR__ . '/includes/header.php';
                                             : ($profile['department'] ?: 'Unassigned');
                                     ?>
                                     <input type="text" class="form-control bg-light" id="prof-department" value="<?= htmlspecialchars($deptReadOnly) ?>" disabled>
-                                    <div class="form-text">Department membership determines your accessible modules. Contact JDR Admin to update.</div>
+                                    <div class="form-text">Department membership determines your accessible modules. Contact Admin to update.</div>
                                 <?php endif; ?>
                             </div>
 

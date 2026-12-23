@@ -21,12 +21,12 @@ try {
 
     // Role switcher
     if ($action === 'switch_role') {
-        $role = strtoupper(trim($_GET['role'] ?? ROLE_JDR));
+        $role = strtoupper(trim($_GET['role'] ?? ROLE_ADMIN));
         if ($role === ROLE_USER) {
             $role = ROLE_NODAL;
         }
-        if (!in_array($role, [ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
-            $role = ROLE_JDR;
+        if (!in_array($role, [ROLE_ADMIN, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+            $role = ROLE_ADMIN;
         }
         $stmt = $db->prepare("SELECT * FROM users WHERE role = :role AND is_active = 1 AND approval_status = 'approved' ORDER BY id ASC LIMIT 1");
         $stmt->execute([':role' => $role]);

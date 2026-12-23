@@ -74,7 +74,7 @@ include __DIR__ . '/includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-2 border-bottom">
         <div>
             <h2 class="fw-bold mb-1">Modules & Form Builders</h2>
-            <p class="text-muted mb-0">JDR Admin Control: Create modules, manage dynamic forms, and inspect user submissions.</p>
+            <p class="text-muted mb-0">Admin Control: Create modules, manage dynamic forms, and inspect user submissions.</p>
         </div>
         <div class="d-flex gap-2">
             <a href="<?= base_url('module-submissions.php') ?>" class="btn btn-outline-secondary shadow-sm">

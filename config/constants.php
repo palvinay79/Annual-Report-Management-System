@@ -9,15 +9,20 @@ define('APP_SHORT_NAME', 'ARMS');
 define('APP_VERSION', '3.0.0');
 
 // System Roles
-define('ROLE_JDR', 'JDR');                     // Administrator
-define('ROLE_HOD', 'HOD');                     // Head of Department (Reviews & forwards to JDR)
+define('ROLE_ADMIN', 'ADMIN');                 // System Administrator (Full Portal Access)
+define('ROLE_JDR', 'JDR');                     // JDR Incharge (Final Approver for all departments)
+define('ROLE_HOD', 'HOD');                     // HOD / Incharge (Reviews & forwards department submissions to JDR)
 define('ROLE_NODAL', 'NODAL_OFFICER');         // Nodal Officer (Fills & submits department modules)
 define('ROLE_USER', 'USER');                   // Legacy alias for Nodal Officer
 
+// Special JDR Department Code (Nodal Officers here route directly to JDR Incharge)
+define('DEPT_JDR_CODE', 'DEPT_JDR');
+
 // Role Labels
 const ROLE_NAMES = [
-    ROLE_JDR   => 'JDR (Administrator)',
-    ROLE_HOD   => 'HOD (Head of Department)',
+    ROLE_ADMIN => 'Admin (Administrator)',
+    ROLE_JDR   => 'JDR Incharge',
+    ROLE_HOD   => 'HOD / Incharge',
     ROLE_NODAL => 'Nodal Officer',
     ROLE_USER  => 'Nodal Officer',
 ];

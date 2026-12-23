@@ -131,7 +131,7 @@ include __DIR__ . '/includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-2 border-bottom gap-2">
         <div>
             <h2 class="fw-bold mb-1">Assign Modules to Departments</h2>
-            <p class="text-muted mb-0">JDR Admin Control: Assign modules directly to departments. Registered users automatically access only their department's modules.</p>
+            <p class="text-muted mb-0">Admin Control: Assign modules directly to departments. Registered users automatically access only their department's modules.</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
             <a href="<?= base_url('departments.php') ?>" class="btn btn-outline-secondary">

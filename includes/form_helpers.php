@@ -315,33 +315,45 @@ function format_file_size(int $bytes): string {
 
 function get_submission_status_meta(string $status): array {
     switch ($status) {
+        case 'jdr_approved':
+            return [
+                'label' => 'Approved by JDR',
+                'badge' => 'bg-success-subtle text-success border border-success border-opacity-25',
+                'icon'  => 'bi-patch-check-fill'
+            ];
+        case 'returned_by_jdr':
+            return [
+                'label' => 'Returned by JDR',
+                'badge' => 'bg-danger-subtle text-danger border border-danger border-opacity-25',
+                'icon'  => 'bi-arrow-return-left'
+            ];
         case 'forwarded_to_jdr':
             return [
-                'label' => 'Forwarded to JDR',
-                'badge' => 'bg-success-subtle text-success border border-success border-opacity-25',
+                'label' => 'Pending JDR Approval',
+                'badge' => 'bg-primary-subtle text-primary border border-primary border-opacity-25',
                 'icon'  => 'bi-send-check-fill'
             ];
         case 'pending_hod':
             return [
-                'label' => 'Pending HOD Review',
+                'label' => 'Pending HOD / Incharge',
                 'badge' => 'bg-info-subtle text-info-emphasis border border-info border-opacity-25',
                 'icon'  => 'bi-hourglass-split'
             ];
         case 'returned_by_hod':
             return [
-                'label' => 'Returned for Revision',
+                'label' => 'Returned by HOD / Incharge',
                 'badge' => 'bg-danger-subtle text-danger border border-danger border-opacity-25',
                 'icon'  => 'bi-arrow-return-left'
             ];
         case 'submitted':
             return [
-                'label' => 'Submitted',
-                'badge' => 'bg-success-subtle text-success border border-success border-opacity-25',
-                'icon'  => 'bi-check-circle-fill'
+                'label' => 'Pending HOD / Incharge',
+                'badge' => 'bg-info-subtle text-info-emphasis border border-info border-opacity-25',
+                'icon'  => 'bi-hourglass-split'
             ];
         case 'reopened':
             return [
-                'label' => 'Reopened',
+                'label' => 'Reopened by Admin',
                 'badge' => 'bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25',
                 'icon'  => 'bi-unlock-fill'
             ];
@@ -461,6 +473,7 @@ function get_submission_bundle(PDO $db, int $submissionId): ?array {
                COALESCE(d.name, u.department) AS user_department_name,
                d.code AS user_department_code,
                hod.full_name AS hod_reviewer_name, hod.email AS hod_reviewer_email,
+               jdr.full_name AS jdr_reviewer_name, jdr.email AS jdr_reviewer_email,
                m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
                f.title AS form_title, f.description AS form_description, f.status AS form_status,
                ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current
@@ -468,6 +481,7 @@ function get_submission_bundle(PDO $db, int $submissionId): ?array {
         JOIN users u ON s.user_id = u.id
         LEFT JOIN departments d ON d.id = u.department_id
         LEFT JOIN users hod ON hod.id = s.hod_reviewed_by
+        LEFT JOIN users jdr ON jdr.id = s.jdr_reviewed_by
         JOIN modules m ON s.module_id = m.id
         JOIN forms f ON s.form_id = f.id
         LEFT JOIN annual_years ay ON s.annual_year_id = ay.id
@@ -589,7 +603,7 @@ function process_user_form_submission(
     if (!$currentYear) {
         return [
             'ok'            => false,
-            'errors'        => ['No active Annual Year is configured. Please ask the JDR Administrator to set the current Annual Year.'],
+            'errors'        => ['No active Annual Year is configured. Please ask the Administrator to set the current Annual Year.'],
             'submission_id' => null,
             'status'        => 'draft',
         ];
@@ -606,19 +620,39 @@ function process_user_form_submission(
         ];
     }
 
+    // Look up submitting user's department to decide HOD/Incharge vs direct-to-JDR routing
+    $stmtUserDept = $db->prepare("
+        SELECT u.department_id, d.code AS dept_code, d.name AS dept_name
+        FROM users u
+        LEFT JOIN departments d ON d.id = u.department_id
+        WHERE u.id = :uid
+        LIMIT 1
+    ");
+    $stmtUserDept->execute([':uid' => $userId]);
+    $userDeptRow = $stmtUserDept->fetch() ?: [];
+    $isJdrDeptUser = is_jdr_department(
+        !empty($userDeptRow['department_id']) ? (int)$userDeptRow['department_id'] : null,
+        $userDeptRow['dept_code'] ?? null,
+        $userDeptRow['dept_name'] ?? null
+    );
+
     // Check if submission exists already for this module, user, and annual year
     $stmtEx = $db->prepare("SELECT * FROM form_submissions WHERE module_id = :mid AND user_id = :uid AND annual_year_id = :yid LIMIT 1");
     $stmtEx->execute([':mid' => $module['id'], ':uid' => $userId, ':yid' => $annualYearId]);
     $existingSub = $stmtEx->fetch();
 
-    // Enforce editing lock: once submitted to HOD, forwarded to JDR, or locked, user cannot edit unless returned/reopened
-    $lockedStatuses = ['pending_hod', 'forwarded_to_jdr', 'submitted'];
+    // Enforce editing lock: once submitted to HOD, pending JDR approval, or approved by JDR, user cannot edit unless returned/reopened
+    $lockedStatuses = ['pending_hod', 'forwarded_to_jdr', 'jdr_approved', 'submitted'];
     if ($existingSub && in_array($existingSub['status'], $lockedStatuses, true) && (int)$existingSub['is_editable'] === 0) {
-        $lockMsg = ($existingSub['status'] === 'pending_hod')
-            ? 'This submission has already been submitted to your HOD for review and cannot be edited unless returned for revision.'
-            : (($existingSub['status'] === 'forwarded_to_jdr')
-                ? 'This submission has been approved by the HOD and forwarded to JDR. Editing is locked.'
-                : 'This submission has already been submitted and locked. Editing is only allowed if reopened.');
+        if ($existingSub['status'] === 'pending_hod' || $existingSub['status'] === 'submitted') {
+            $lockMsg = 'This submission has already been submitted to your HOD / Incharge for review and cannot be edited unless returned for revision.';
+        } elseif ($existingSub['status'] === 'forwarded_to_jdr') {
+            $lockMsg = 'This submission is currently with the JDR Incharge for final approval. Editing is locked.';
+        } elseif ($existingSub['status'] === 'jdr_approved') {
+            $lockMsg = 'This submission has been approved by the JDR Incharge. Editing is permanently locked.';
+        } else {
+            $lockMsg = 'This submission has already been submitted and locked. Editing is only allowed if reopened.';
+        }
         return [
             'ok'            => false,
             'errors'        => [$lockMsg],
@@ -751,14 +785,19 @@ function process_user_form_submission(
     }
 
     $now = date('Y-m-d H:i:s');
-    // When a Nodal Officer submits, it goes to their Department HOD for review.
-    // When saving as draft, keep 'returned_by_hod' if it was returned so remarks remain highlighted until resubmitted.
+    // Nodal Officer in JDR department routes directly to JDR Incharge ('forwarded_to_jdr').
+    // Nodal Officer in any other department routes to their department HOD / Incharge ('pending_hod').
+    // When saving as draft, keep returned status so reviewer remarks stay highlighted until resubmitted.
+    $routedTo = $isJdrDeptUser ? 'jdr' : 'hod';
     if ($isFinalSubmit) {
-        $newStatus = 'pending_hod';
+        $newStatus = $isJdrDeptUser ? 'forwarded_to_jdr' : 'pending_hod';
         $isEditable = 0;
         $submittedAt = $now;
     } else {
-        $newStatus = ($existingSub && $existingSub['status'] === 'returned_by_hod') ? 'returned_by_hod' : 'draft';
+        $keepStatuses = ['returned_by_hod', 'returned_by_jdr'];
+        $newStatus = ($existingSub && in_array($existingSub['status'], $keepStatuses, true))
+            ? $existingSub['status']
+            : 'draft';
         $isEditable = 1;
         $submittedAt = $existingSub['submitted_at'] ?? null;
     }
@@ -896,6 +935,7 @@ function process_user_form_submission(
             'errors'        => [],
             'submission_id' => $subId,
             'status'        => $newStatus,
+            'routed_to'     => $routedTo,
         ];
     } catch (Throwable $e) {
         if ($db->inTransaction()) {

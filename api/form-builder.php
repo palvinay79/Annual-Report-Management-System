@@ -10,7 +10,7 @@ header('Content-Type: application/json');
 
 if (!is_logged_in() || !is_admin()) {
     http_response_code(403);
-    echo json_encode(['status' => 'error', 'message' => 'Unauthorized: JDR Administrator access required.']);
+    echo json_encode(['status' => 'error', 'message' => 'Unauthorized: Administrator access required.']);
     exit;
 }
 
