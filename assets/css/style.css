@@ -206,6 +206,55 @@ h1, h2, h3, h4, h5, h6, .navbar-brand {
     color: #ffffff;
 }
 
+.arms-sidebar .nav-link.arms-sidebar-parent-toggle {
+    align-items: center;
+}
+
+.arms-sidebar .nav-link.arms-sidebar-parent-toggle.has-active {
+    background-color: rgba(59, 130, 246, 0.14);
+    color: #f8fafc;
+    font-weight: 600;
+}
+
+.arms-sidebar .nav-link.arms-sidebar-parent-toggle.has-active > i {
+    color: #60a5fa;
+}
+
+.arms-sidebar .arms-sidebar-chevron {
+    font-size: 0.75rem !important;
+    width: auto !important;
+    margin-top: 0 !important;
+    color: #94a3b8;
+    transition: transform 0.2s ease, color 0.16s ease;
+}
+
+.arms-sidebar .arms-sidebar-parent-toggle[aria-expanded="false"] .arms-sidebar-chevron {
+    transform: rotate(-90deg);
+}
+
+.arms-sidebar .arms-sidebar-submenu {
+    padding: 0.2rem 0 0.3rem 0.65rem !important;
+    margin-left: 1.05rem;
+    border-left: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.arms-sidebar .arms-sidebar-sublink {
+    padding: 0.45rem 0.7rem;
+    font-size: 0.815rem;
+    border-radius: 8px;
+    gap: 0.55rem;
+    color: #94a3b8;
+}
+
+.arms-sidebar .arms-sidebar-sublink i {
+    font-size: 0.9rem;
+    width: 16px;
+}
+
+.arms-sidebar .arms-sidebar-sublink:hover {
+    color: #ffffff;
+}
+
 .arms-sidebar-footer {
     margin-top: auto;
     padding: 0.9rem 1.1rem;

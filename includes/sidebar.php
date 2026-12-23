@@ -199,18 +199,119 @@ if (!empty($user['full_name'])) {
                 </a>
             </li>
         <?php else: ?>
+            <?php
+            $currentModuleId = (basename($path) === 'module-view.php' && isset($_GET['module_id'])) ? (int)$_GET['module_id'] : 0;
+            $parentGroups = [];
+            foreach ($sidebarMyModules as $sm) {
+                $pid = (int)($sm['parent_id'] ?? 0);
+                if ($pid > 0 && !empty($sm['parent_module_name'])) {
+                    if (!isset($parentGroups[$pid])) {
+                        $parentGroups[$pid] = [
+                            'type' => 'group',
+                            'id' => $pid,
+                            'name' => (string)$sm['parent_module_name'],
+                            'icon' => !empty($sm['parent_module_icon']) ? (string)$sm['parent_module_icon'] : 'bi-layers',
+                            'self_module' => null,
+                            'children' => [],
+                        ];
+                    }
+                    $parentGroups[$pid]['children'][] = $sm;
+                }
+            }
+
+            $sidebarModuleEntries = [];
+            $addedGroupIds = [];
+            foreach ($sidebarMyModules as $sm) {
+                $mid = (int)$sm['id'];
+                $pid = (int)($sm['parent_id'] ?? 0);
+                if ($pid > 0 && isset($parentGroups[$pid])) {
+                    if (!isset($addedGroupIds[$pid])) {
+                        $sidebarModuleEntries[] = &$parentGroups[$pid];
+                        $addedGroupIds[$pid] = true;
+                    }
+                    continue;
+                }
+                if (isset($parentGroups[$mid])) {
+                    $parentGroups[$mid]['self_module'] = $sm;
+                    if (!isset($addedGroupIds[$mid])) {
+                        $sidebarModuleEntries[] = &$parentGroups[$mid];
+                        $addedGroupIds[$mid] = true;
+                    }
+                    continue;
+                }
+                $sidebarModuleEntries[] = [
+                    'type' => 'single',
+                    'module' => $sm,
+                ];
+            }
+            ?>
             <li class="nav-heading">My Assigned Modules (<?= count($sidebarMyModules) ?>)</li>
             <?php if (empty($sidebarMyModules)): ?>
                 <li class="nav-item px-3 py-2 text-secondary fs-8 fst-italic">No modules assigned yet</li>
             <?php else: ?>
-                <?php foreach ($sidebarMyModules as $sm): ?>
-                    <?php $isCurrentMod = (basename($path) === 'module-view.php' && isset($_GET['module_id']) && (int)$_GET['module_id'] === (int)$sm['id']); ?>
-                    <li class="nav-item">
-                        <a href="<?= base_url('module-view.php?module_id=' . $sm['id']) ?>" class="nav-link <?= $isCurrentMod ? 'active' : '' ?>">
-                            <i class="bi <?= htmlspecialchars($sm['icon'] ?: 'bi-box-seam') ?>"></i>
-                            <span class="sidebar-link-text"><?= htmlspecialchars($sm['name']) ?></span>
-                        </a>
-                    </li>
+                <?php foreach ($sidebarModuleEntries as $entry): ?>
+                    <?php if ($entry['type'] === 'single'): ?>
+                        <?php $sm = $entry['module']; $isCurrentMod = ($currentModuleId > 0 && $currentModuleId === (int)$sm['id']); ?>
+                        <li class="nav-item">
+                            <a href="<?= base_url('module-view.php?module_id=' . (int)$sm['id']) ?>" class="nav-link <?= $isCurrentMod ? 'active' : '' ?>">
+                                <i class="bi <?= htmlspecialchars($sm['icon'] ?: 'bi-box-seam') ?>"></i>
+                                <span class="sidebar-link-text"><?= htmlspecialchars($sm['name']) ?></span>
+                            </a>
+                        </li>
+                    <?php else: ?>
+                        <?php
+                        $grpId = (int)$entry['id'];
+                        $collapseId = 'sbParentMod' . $grpId;
+                        $selfMod = $entry['self_module'];
+                        $groupItemCount = count($entry['children']) + ($selfMod ? 1 : 0);
+                        $hasActiveChild = ($selfMod && $currentModuleId === (int)$selfMod['id']);
+                        if (!$hasActiveChild) {
+                            foreach ($entry['children'] as $childMod) {
+                                if ($currentModuleId > 0 && $currentModuleId === (int)$childMod['id']) {
+                                    $hasActiveChild = true;
+                                    break;
+                                }
+                            }
+                        }
+                        ?>
+                        <li class="nav-item">
+                            <a class="nav-link arms-sidebar-parent-toggle <?= $hasActiveChild ? 'has-active' : '' ?>"
+                               data-bs-toggle="collapse"
+                               href="#<?= $collapseId ?>"
+                               role="button"
+                               aria-expanded="true"
+                               aria-controls="<?= $collapseId ?>">
+                                <i class="bi <?= htmlspecialchars($entry['icon']) ?>"></i>
+                                <span class="sidebar-link-text"><?= htmlspecialchars($entry['name']) ?></span>
+                                <span class="d-inline-flex align-items-center gap-1 ms-auto flex-shrink-0">
+                                    <span class="badge bg-secondary bg-opacity-25 text-light fs-9"><?= $groupItemCount ?></span>
+                                    <i class="bi bi-chevron-down arms-sidebar-chevron"></i>
+                                </span>
+                            </a>
+                            <div class="collapse show" id="<?= $collapseId ?>">
+                                <ul class="nav flex-column arms-sidebar-submenu">
+                                    <?php if ($selfMod): ?>
+                                        <?php $isSelfActive = ($currentModuleId > 0 && $currentModuleId === (int)$selfMod['id']); ?>
+                                        <li class="nav-item">
+                                            <a href="<?= base_url('module-view.php?module_id=' . (int)$selfMod['id']) ?>" class="nav-link arms-sidebar-sublink <?= $isSelfActive ? 'active' : '' ?>">
+                                                <i class="bi <?= htmlspecialchars($selfMod['icon'] ?: 'bi-box-seam') ?>"></i>
+                                                <span class="sidebar-link-text"><?= htmlspecialchars($selfMod['name']) ?> <span class="opacity-75 fs-9">(Main)</span></span>
+                                            </a>
+                                        </li>
+                                    <?php endif; ?>
+                                    <?php foreach ($entry['children'] as $childMod): ?>
+                                        <?php $isChildActive = ($currentModuleId > 0 && $currentModuleId === (int)$childMod['id']); ?>
+                                        <li class="nav-item">
+                                            <a href="<?= base_url('module-view.php?module_id=' . (int)$childMod['id']) ?>" class="nav-link arms-sidebar-sublink <?= $isChildActive ? 'active' : '' ?>">
+                                                <i class="bi <?= htmlspecialchars($childMod['icon'] ?: 'bi-file-earmark-text') ?>"></i>
+                                                <span class="sidebar-link-text"><?= htmlspecialchars($childMod['name']) ?></span>
+                                            </a>
+                                        </li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            </div>
+                        </li>
+                    <?php endif; ?>
                 <?php endforeach; ?>
             <?php endif; ?>
             <li class="nav-heading">Archives</li>
