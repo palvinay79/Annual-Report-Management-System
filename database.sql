@@ -126,6 +126,7 @@ CREATE TABLE form_fields (
         'radio',
         'checkbox',
         'file',
+        'image',
         'yes_no',
         'richtext',
         'heading',

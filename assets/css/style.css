@@ -428,10 +428,28 @@ h1, h2, h3, h4, h5, h6, .navbar-brand {
 .builder-field-card.type-select   { border-left-color: #ec4899; }
 .builder-field-card.type-date     { border-left-color: #6366f1; }
 .builder-field-card.type-file     { border-left-color: #14b8a6; }
+.builder-field-card.type-image    { border-left-color: #0ea5e9; }
 .builder-field-card.type-email    { border-left-color: #0ea5e9; }
 .builder-field-card.type-radio    { border-left-color: #e11d48; }
 .builder-field-card.type-checkbox { border-left-color: #16a34a; }
 .builder-field-card.type-yes_no   { border-left-color: #06b6d4; }
+
+.rich-content-display img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+    margin: 0.5rem 0;
+    display: block;
+}
+.rich-content-display figure {
+    margin: 0.75rem 0;
+}
+.rich-content-display figcaption {
+    font-size: 0.82rem;
+    color: #64748b;
+    margin-top: 0.25rem;
+}
 
 .drag-handle {
     cursor: grab;

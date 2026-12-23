@@ -14,6 +14,20 @@ const ALLOWED_UPLOAD_EXTENSIONS = [
     'txt', 'csv', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'zip'
 ];
 
+const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+
+const ALLOWED_IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+
+function is_image_file_row(?array $fileRow): bool {
+    if (!$fileRow) return false;
+    $mime = strtolower(trim((string)($fileRow['mime_type'] ?? '')));
+    if (in_array($mime, ALLOWED_IMAGE_MIMES, true)) {
+        return true;
+    }
+    $ext = strtolower(pathinfo((string)($fileRow['original_name'] ?? ''), PATHINFO_EXTENSION));
+    return in_array($ext, ALLOWED_IMAGE_EXTENSIONS, true);
+}
+
 /**
  * Full catalog of the 13 supported dynamic form field types.
  */
@@ -113,6 +127,16 @@ function get_field_type_catalog(): array {
             'label'           => 'File Upload',
             'icon'            => 'bi-paperclip',
             'badge'           => 'bg-dark-subtle text-dark border border-dark border-opacity-25',
+            'category'        => 'Rich & Media',
+            'is_input'        => true,
+            'has_options'     => false,
+            'has_placeholder' => false,
+            'has_default'     => false,
+        ],
+        'image' => [
+            'label'           => 'Image Upload',
+            'icon'            => 'bi-image',
+            'badge'           => 'bg-info-subtle text-info-emphasis border border-info border-opacity-25',
             'category'        => 'Rich & Media',
             'is_input'        => true,
             'has_options'     => false,
@@ -283,11 +307,11 @@ function sanitize_rich_html(?string $html): string {
         return '';
     }
 
-    // Remove script, style, iframe, object, embed, form tags with their inner contents
+    // Remove script, style, iframe, object, embed, form, svg, math tags with their inner contents
     $html = preg_replace('#<(script|style|iframe|object|embed|applet|form|svg|math)\b[^>]*>.*?</\1>#is', '', $html);
 
-    // Strip disallowed tags, keep safe editorial HTML
-    $allowedTags = '<p><br><b><strong><i><em><u><s><sub><sup><h1><h2><h3><h4><h5><h6><ul><ol><li><blockquote><pre><code><a><table><thead><tbody><tfoot><tr><th><td><hr><span><div>';
+    // Strip disallowed tags, keep safe editorial HTML including uploaded images & captions
+    $allowedTags = '<p><br><b><strong><i><em><u><s><sub><sup><h1><h2><h3><h4><h5><h6><ul><ol><li><blockquote><pre><code><a><img><figure><figcaption><table><thead><tbody><tfoot><tr><th><td><hr><span><div>';
     $html = strip_tags($html, $allowedTags);
 
     // Remove dangerous inline event handlers (onclick, onerror, onload, etc.)
@@ -295,6 +319,38 @@ function sanitize_rich_html(?string $html): string {
 
     // Neutralize javascript: / vbscript: / data: URIs in href/src
     $html = preg_replace('/(href|src)\s*=\s*(["\'])\s*(?:javascript|vbscript|data):.*?\2/i', '$1=$2#$2', $html);
+
+    // Strictly sanitize <img> attributes (only safe src/alt/title/width/height/class)
+    $html = preg_replace_callback('/<img\b([^>]*)>/i', static function (array $m): string {
+        $attrsStr = $m[1];
+        $safe = [];
+        if (preg_match('/\bsrc\s*=\s*(["\'])([^"\']*)\1/i', $attrsStr, $sm)) {
+            $src = trim(html_entity_decode($sm[2], ENT_QUOTES, 'UTF-8'));
+            $isHttp = (bool)preg_match('#^https?://#i', $src);
+            $isLocalUpload = (bool)preg_match('#^/?(?:[a-z0-9_-]+/)*uploads/editor/[a-zA-Z0-9._-]+$#i', $src);
+            if ($isHttp || $isLocalUpload) {
+                $safe[] = 'src="' . htmlspecialchars($src, ENT_QUOTES, 'UTF-8') . '"';
+            } else {
+                return ''; // Drop unsafe or unknown image src
+            }
+        } else {
+            return '';
+        }
+        if (preg_match('/\balt\s*=\s*(["\'])([^"\']*)\1/i', $attrsStr, $am)) {
+            $safe[] = 'alt="' . htmlspecialchars(html_entity_decode($am[2], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') . '"';
+        }
+        if (preg_match('/\btitle\s*=\s*(["\'])([^"\']*)\1/i', $attrsStr, $tm)) {
+            $safe[] = 'title="' . htmlspecialchars(html_entity_decode($tm[2], ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') . '"';
+        }
+        if (preg_match('/\bwidth\s*=\s*(["\']?)(\d{1,4})\1/i', $attrsStr, $wm)) {
+            $safe[] = 'width="' . (int)$wm[2] . '"';
+        }
+        if (preg_match('/\bheight\s*=\s*(["\']?)(\d{1,4})\1/i', $attrsStr, $hm)) {
+            $safe[] = 'height="' . (int)$hm[2] . '"';
+        }
+        $safe[] = 'loading="lazy"';
+        return '<img ' . implode(' ', $safe) . '>';
+    }, $html);
 
     return trim($html);
 }
@@ -394,7 +450,7 @@ function ensure_uploads_security(): string {
  * Validates an uploaded $_FILES entry for safety, extension, MIME, and size.
  * Returns ['ok' => bool, 'error' => string|null, 'ext' => string, 'mime' => string, 'original_name' => string, 'size' => int]
  */
-function validate_uploaded_file(array $file): array {
+function validate_uploaded_file(array $file, bool $imagesOnly = false): array {
     if (!isset($file['error']) || $file['error'] === UPLOAD_ERR_NO_FILE) {
         return ['ok' => false, 'no_file' => true, 'error' => null];
     }
@@ -420,8 +476,9 @@ function validate_uploaded_file(array $file): array {
 
     $originalName = basename((string)($file['name'] ?? 'upload'));
     $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
-    if (!in_array($ext, ALLOWED_UPLOAD_EXTENSIONS, true)) {
-        return ['ok' => false, 'error' => 'Unsupported file type (.' . htmlspecialchars($ext) . '). Allowed: ' . implode(', ', ALLOWED_UPLOAD_EXTENSIONS)];
+    $allowedExts = $imagesOnly ? ALLOWED_IMAGE_EXTENSIONS : ALLOWED_UPLOAD_EXTENSIONS;
+    if (!in_array($ext, $allowedExts, true)) {
+        return ['ok' => false, 'error' => 'Unsupported file type (.' . htmlspecialchars($ext) . '). Allowed: ' . implode(', ', $allowedExts)];
     }
 
     $tmpPath = $file['tmp_name'] ?? '';
@@ -449,6 +506,12 @@ function validate_uploaded_file(array $file): array {
     ];
     if (in_array(strtolower($mime), $blockedMimes, true)) {
         return ['ok' => false, 'error' => 'Security rejection: uploaded file MIME type is not permitted.'];
+    }
+
+    if ($imagesOnly) {
+        if (!in_array(strtolower($mime), ALLOWED_IMAGE_MIMES, true) || @getimagesize($tmpPath) === false) {
+            return ['ok' => false, 'error' => 'Please upload a valid image file (JPG, PNG, GIF, or WEBP).'];
+        }
     }
 
     return [
@@ -552,11 +615,11 @@ function get_submission_bundle(PDO $db, int $submissionId): ?array {
 function format_field_value_plain(array $field, $rawValue, ?array $fileRow = null): string {
     $type = $field['field_type'];
 
-    if ($type === 'file') {
+    if ($type === 'file' || $type === 'image') {
         if ($fileRow) {
             return $fileRow['original_name'] . ' (' . format_file_size((int)$fileRow['file_size']) . ')';
         }
-        return ($rawValue !== null && trim((string)$rawValue) !== '') ? (string)$rawValue : 'No file uploaded';
+        return ($rawValue !== null && trim((string)$rawValue) !== '') ? (string)$rawValue : ($type === 'image' ? 'No image uploaded' : 'No file uploaded');
     }
 
     if ($type === 'checkbox') {
@@ -569,7 +632,8 @@ function format_field_value_plain(array $field, $rawValue, ?array $fileRow = nul
     }
 
     if ($type === 'richtext') {
-        $text = html_entity_decode(strip_tags(str_replace(['</p>', '<br>', '<br/>', '<br />', '</li>'], ["\n", "\n", "\n", "\n", "\n"], (string)$rawValue)), ENT_QUOTES, 'UTF-8');
+        $rawHtml = preg_replace('/<img\b[^>]*>/i', ' [Image Attached] ', (string)$rawValue);
+        $text = html_entity_decode(strip_tags(str_replace(['</p>', '<br>', '<br/>', '<br />', '</li>'], ["\n", "\n", "\n", "\n", "\n"], $rawHtml)), ENT_QUOTES, 'UTF-8');
         $text = preg_replace("/\n{3,}/", "\n\n", trim($text));
         return $text !== '' ? $text : '—';
     }
@@ -688,8 +752,8 @@ function process_user_form_submission(
         $label = $f['field_label'];
         $rawVal = $postData[$fid] ?? ($postData[(string)$fid] ?? null);
 
-        // Handle file upload validation
-        if ($ftype === 'file') {
+        // Handle file & image upload validation
+        if ($ftype === 'file' || $ftype === 'image') {
             $removeFlag = !empty($_POST['remove_file'][$fid]);
             if ($removeFlag && isset($existingFiles[$fid])) {
                 $filesToRemove[] = $fid;
@@ -700,7 +764,7 @@ function process_user_form_submission(
             $hasNewFile = ($fileInput && isset($fileInput['error']) && $fileInput['error'] !== UPLOAD_ERR_NO_FILE);
 
             if ($hasNewFile) {
-                $valFile = validate_uploaded_file($fileInput);
+                $valFile = validate_uploaded_file($fileInput, $ftype === 'image');
                 if (!$valFile['ok']) {
                     $errors[] = "{$label}: " . $valFile['error'];
                 } else {
@@ -709,7 +773,7 @@ function process_user_form_submission(
             }
 
             if ($isFinalSubmit && $isRequired && !$hasNewFile && !isset($existingFiles[$fid])) {
-                $errors[] = "{$label} is required. Please upload a valid file.";
+                $errors[] = "{$label} is required. Please upload a valid " . ($ftype === 'image' ? 'image.' : 'file.');
             }
             continue;
         }
@@ -737,8 +801,9 @@ function process_user_form_submission(
 
         if ($ftype === 'richtext') {
             $valStr = sanitize_rich_html($valStr);
+            $hasImg = (bool)preg_match('/<img\b/i', $valStr);
             $plainCheck = trim(strip_tags(str_replace('&nbsp;', ' ', $valStr)));
-            if ($isFinalSubmit && $isRequired && $plainCheck === '') {
+            if ($isFinalSubmit && $isRequired && $plainCheck === '' && !$hasImg) {
                 $errors[] = "{$label} is required.";
             }
             $cleanedValues[$fid] = $valStr;

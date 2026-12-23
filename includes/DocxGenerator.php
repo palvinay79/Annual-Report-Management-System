@@ -161,10 +161,11 @@ class DocxGenerator {
                     'type'    => 'richtext',
                     'content' => (string)$rawVal,
                 ];
-            } elseif ($ftype === 'file') {
+            } elseif ($ftype === 'file' || $ftype === 'image') {
+                $emptyMsg = $ftype === 'image' ? 'No image uploaded' : 'No file uploaded';
                 $fileText = $fileRow
                     ? ($fileRow['original_name'] . ' [' . format_file_size((int)$fileRow['file_size']) . ' — Uploaded ' . format_datetime($fileRow['uploaded_at']) . ']')
-                    : (($rawVal !== null && trim((string)$rawVal) !== '') ? (string)$rawVal : 'No file uploaded');
+                    : (($rawVal !== null && trim((string)$rawVal) !== '') ? (string)$rawVal : $emptyMsg);
                 $pendingQaRows[] = [
                     'label'   => $label,
                     'help'    => $field['help_text'] ?? '',
@@ -312,6 +313,14 @@ class DocxGenerator {
      */
     private function htmlToWordParagraphs(string $html): string {
         $clean = sanitize_rich_html($html);
+        // Replace embedded <img> tags with a clean readable marker inside DOCX output
+        $clean = preg_replace_callback('/<img\b([^>]*)>/i', static function (array $m): string {
+            $alt = '';
+            if (preg_match('/\balt\s*=\s*(["\'])([^"\']*)\1/i', $m[1], $am) && trim($am[2]) !== '') {
+                $alt = ': ' . trim($am[2]);
+            }
+            return '<p><em>[Attached Image' . htmlspecialchars($alt, ENT_QUOTES, 'UTF-8') . ']</em></p>';
+        }, $clean);
         if (trim(strip_tags($clean)) === '') {
             return $this->plainTextToWordParagraphs('—');
         }

@@ -17,9 +17,10 @@ if (!$fileId) {
 }
 
 $stmt = $db->prepare("
-    SELECT fsf.*, fs.user_id, fs.module_id
+    SELECT fsf.*, fs.user_id, fs.module_id, u.department_id AS owner_department_id
     FROM form_submission_files fsf
     JOIN form_submissions fs ON fsf.submission_id = fs.id
+    JOIN users u ON u.id = fs.user_id
     WHERE fsf.id = :fid
     LIMIT 1
 ");
@@ -31,8 +32,10 @@ if (!$file) {
     exit('File record not found.');
 }
 
-// Authorization check: Admins can download any file; users can download only their own files
-if (!is_admin() && (int)$file['user_id'] !== (int)$user['id']) {
+// Authorization: Admin, JDR Incharge, same-department HOD/Incharge, or owning user
+$isOwner   = ((int)$file['user_id'] === (int)$user['id']);
+$isSameHod = (is_hod() && !empty($user['department_id']) && (int)$user['department_id'] === (int)$file['owner_department_id']);
+if (!is_admin() && !is_jdr() && !$isSameHod && !$isOwner) {
     http_response_code(403);
     exit('Access denied: You do not have permission to download this file.');
 }
@@ -45,10 +48,11 @@ if (!is_file($absPath) || !is_readable($absPath)) {
 
 $safeName = preg_replace('/[^a-zA-Z0-9._ -]/', '_', $file['original_name']);
 $mime = $file['mime_type'] ?: 'application/octet-stream';
+$allowInline = (!empty($_GET['inline']) && in_array(strtolower($mime), ALLOWED_IMAGE_MIMES, true));
 
 header('Content-Description: File Transfer');
 header('Content-Type: ' . $mime);
-header('Content-Disposition: attachment; filename="' . $safeName . '"');
+header('Content-Disposition: ' . ($allowInline ? 'inline' : 'attachment') . '; filename="' . $safeName . '"');
 header('Content-Length: ' . filesize($absPath));
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: private, must-revalidate');

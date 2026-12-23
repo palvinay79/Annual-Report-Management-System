@@ -681,6 +681,9 @@ include __DIR__ . '/includes/header.php';
                                             </div>
                                         <?php elseif ($pType === 'file'): ?>
                                             <input type="file" class="form-control" disabled>
+                                        <?php elseif ($pType === 'image'): ?>
+                                            <input type="file" accept="image/*" class="form-control" disabled>
+                                            <small class="text-muted"><i class="bi bi-image me-1"></i>Accepts JPG, PNG, GIF, WEBP with inline preview</small>
                                         <?php else: ?>
                                             <input type="<?= htmlspecialchars($pType) ?>" class="form-control" value="<?= htmlspecialchars($pDef) ?>" placeholder="<?= htmlspecialchars($pf['placeholder'] ?? '') ?>" disabled>
                                         <?php endif; ?>

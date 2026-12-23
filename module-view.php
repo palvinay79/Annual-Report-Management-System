@@ -510,18 +510,29 @@ include __DIR__ . '/includes/header.php';
 
                                     <div class="mt-2">
                                         <?php if ($ftype === 'richtext'): ?>
-                                            <div class="p-3 bg-white rounded border">
+                                            <div class="p-3 bg-white rounded border rich-content-display">
                                                 <?= trim((string)$val) !== '' ? sanitize_rich_html($val) : '<span class="text-muted fst-italic">No response provided</span>' ?>
                                             </div>
-                                        <?php elseif ($ftype === 'file'): ?>
+                                        <?php elseif ($ftype === 'file' || $ftype === 'image'): ?>
                                             <?php if ($fileRow): ?>
+                                                <?php $isImgRow = is_image_file_row($fileRow); ?>
+                                                <?php if ($isImgRow): ?>
+                                                    <div class="mb-2">
+                                                        <a href="<?= base_url('download-file.php?id=' . $fileRow['id'] . '&inline=1') ?>" target="_blank">
+                                                            <img src="<?= base_url('download-file.php?id=' . $fileRow['id'] . '&inline=1') ?>"
+                                                                 alt="<?= htmlspecialchars($fileRow['original_name']) ?>"
+                                                                 class="img-fluid rounded border"
+                                                                 style="max-height: 260px; object-fit: contain; background: #fff;">
+                                                        </a>
+                                                    </div>
+                                                <?php endif; ?>
                                                 <a href="<?= base_url('download-file.php?id=' . $fileRow['id']) ?>" class="btn btn-sm btn-outline-primary bg-white">
                                                     <i class="bi bi-download me-1"></i>
                                                     <?= htmlspecialchars($fileRow['original_name']) ?>
                                                     <span class="text-muted ms-1">(<?= format_file_size((int)$fileRow['file_size']) ?>)</span>
                                                 </a>
                                             <?php else: ?>
-                                                <span class="text-muted fst-italic">No file uploaded</span>
+                                                <span class="text-muted fst-italic"><?= $ftype === 'image' ? 'No image uploaded' : 'No file uploaded' ?></span>
                                             <?php endif; ?>
                                         <?php elseif ($ftype === 'checkbox'): ?>
                                             <?php
@@ -620,9 +631,12 @@ include __DIR__ . '/includes/header.php';
                                         <textarea class="form-control tinymce-editor <?= $isRequired ? 'rich-required' : '' ?>"
                                                   name="data[<?= $fid ?>]"
                                                   rows="8"><?= htmlspecialchars((string)$val) ?></textarea>
-                                        <?php if (!empty($f['help_text'])): ?>
-                                            <div class="form-text text-muted"><?= htmlspecialchars($f['help_text']) ?></div>
-                                        <?php endif; ?>
+                                        <div class="form-text text-muted">
+                                            <i class="bi bi-image me-1 text-primary"></i>Click the <strong>Image</strong> icon in the toolbar (or drag &amp; drop) to attach photos (JPG, PNG, GIF, WEBP up to 5 MB).
+                                            <?php if (!empty($f['help_text'])): ?>
+                                                &bull; <?= htmlspecialchars($f['help_text']) ?>
+                                            <?php endif; ?>
+                                        </div>
                                     </div>
 
                                 <?php elseif ($ftype === 'textarea'): ?>
@@ -766,37 +780,62 @@ include __DIR__ . '/includes/header.php';
                                         <?php endif; ?>
                                     </div>
 
-                                <?php elseif ($ftype === 'file'): ?>
+                                <?php elseif ($ftype === 'file' || $ftype === 'image'): ?>
+                                    <?php
+                                        $isImageField = ($ftype === 'image');
+                                        $allowedList  = $isImageField ? ALLOWED_IMAGE_EXTENSIONS : ALLOWED_UPLOAD_EXTENSIONS;
+                                        $isImgRow     = $fileRow ? is_image_file_row($fileRow) : false;
+                                    ?>
                                     <div class="mb-4">
                                         <label class="form-label fw-semibold text-dark" for="file_<?= $fid ?>">
+                                            <?php if ($isImageField): ?><i class="bi bi-image text-primary me-1"></i><?php endif; ?>
                                             <?= htmlspecialchars($f['field_label']) ?>
                                             <?php if ($isRequired && !$fileRow): ?><span class="text-danger">*</span><?php endif; ?>
                                         </label>
                                         <input type="file"
-                                               class="form-control"
+                                               class="form-control js-file-preview-input"
                                                id="file_<?= $fid ?>"
                                                name="file_<?= $fid ?>"
+                                               data-preview-target="preview_img_<?= $fid ?>"
+                                               <?= $isImageField ? 'accept="image/jpeg,image/png,image/gif,image/webp"' : '' ?>
                                                <?= ($isRequired && !$fileRow) ? 'data-required="1" required' : '' ?>>
                                         <div class="form-text text-muted">
-                                            Allowed: <?= implode(', ', ALLOWED_UPLOAD_EXTENSIONS) ?> (Max 10 MB)
+                                            Allowed: <?= implode(', ', $allowedList) ?> (Max 10 MB)
                                             <?php if (!empty($f['help_text'])): ?>
                                                 &bull; <?= htmlspecialchars($f['help_text']) ?>
                                             <?php endif; ?>
                                         </div>
 
+                                        <div class="mt-2 d-none" id="preview_img_wrap_<?= $fid ?>">
+                                            <div class="small text-primary fw-semibold mb-1"><i class="bi bi-eye me-1"></i>New Image Preview:</div>
+                                            <img id="preview_img_<?= $fid ?>" src="" alt="Selected image preview" class="img-fluid rounded border" style="max-height: 220px; object-fit: contain; background: #f8fafc;">
+                                        </div>
+
                                         <?php if ($fileRow): ?>
-                                            <div class="mt-2 p-2 px-3 bg-light border rounded d-flex flex-wrap justify-content-between align-items-center gap-2">
-                                                <div class="small">
-                                                    <i class="bi bi-file-earmark-check-fill text-success me-1"></i>
-                                                    Uploaded:
-                                                    <a href="<?= base_url('download-file.php?id=' . $fileRow['id']) ?>" class="fw-semibold text-decoration-none">
-                                                        <?= htmlspecialchars($fileRow['original_name']) ?>
-                                                    </a>
-                                                    <span class="text-muted">(<?= format_file_size((int)$fileRow['file_size']) ?>)</span>
-                                                </div>
-                                                <div class="form-check form-check-inline mb-0">
-                                                    <input class="form-check-input" type="checkbox" name="remove_file[<?= $fid ?>]" value="1" id="rem_file_<?= $fid ?>">
-                                                    <label class="form-check-label small text-danger" for="rem_file_<?= $fid ?>">Remove file</label>
+                                            <div class="mt-2 p-2 px-3 bg-light border rounded">
+                                                <?php if ($isImgRow): ?>
+                                                    <div class="mb-2">
+                                                        <a href="<?= base_url('download-file.php?id=' . $fileRow['id'] . '&inline=1') ?>" target="_blank">
+                                                            <img src="<?= base_url('download-file.php?id=' . $fileRow['id'] . '&inline=1') ?>"
+                                                                 alt="<?= htmlspecialchars($fileRow['original_name']) ?>"
+                                                                 class="img-fluid rounded border"
+                                                                 style="max-height: 220px; object-fit: contain; background: #fff;">
+                                                        </a>
+                                                    </div>
+                                                <?php endif; ?>
+                                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                    <div class="small">
+                                                        <i class="bi <?= $isImgRow ? 'bi-image text-info' : 'bi-file-earmark-check-fill text-success' ?> me-1"></i>
+                                                        Uploaded:
+                                                        <a href="<?= base_url('download-file.php?id=' . $fileRow['id']) ?>" class="fw-semibold text-decoration-none">
+                                                            <?= htmlspecialchars($fileRow['original_name']) ?>
+                                                        </a>
+                                                        <span class="text-muted">(<?= format_file_size((int)$fileRow['file_size']) ?>)</span>
+                                                    </div>
+                                                    <div class="form-check form-check-inline mb-0">
+                                                        <input class="form-check-input" type="checkbox" name="remove_file[<?= $fid ?>]" value="1" id="rem_file_<?= $fid ?>">
+                                                        <label class="form-check-label small text-danger" for="rem_file_<?= $fid ?>">Remove <?= $isImgRow ? 'image' : 'file' ?></label>
+                                                    </div>
                                                 </div>
                                             </div>
                                         <?php endif; ?>
@@ -871,13 +910,14 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             }
 
-            // Validate required rich text areas
+            // Validate required rich text areas (allow image-only rich text submissions)
             const richFields = form.querySelectorAll('textarea.rich-required');
             for (const rf of richFields) {
                 const tmp = document.createElement('div');
                 tmp.innerHTML = rf.value || '';
                 const text = (tmp.textContent || tmp.innerText || '').trim();
-                if (!text) {
+                const hasImg = !!tmp.querySelector('img');
+                if (!text && !hasImg) {
                     e.preventDefault();
                     rf.closest('.mb-4')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     if (window.showToast) window.showToast('Please complete all required Rich Text fields before submitting.', 'danger');
@@ -890,6 +930,28 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
     }
+
+    // Live instant preview when selecting an image in any Image or File upload field
+    document.querySelectorAll('.js-file-preview-input').forEach(function (inp) {
+        inp.addEventListener('change', function () {
+            const targetId = inp.dataset.previewTarget;
+            const imgEl = document.getElementById(targetId);
+            const wrapEl = document.getElementById(targetId ? targetId.replace('preview_img_', 'preview_img_wrap_') : '');
+            if (!imgEl || !wrapEl) return;
+            const file = inp.files && inp.files[0];
+            if (file && file.type && file.type.startsWith('image/')) {
+                const reader = new FileReader();
+                reader.onload = function (ev) {
+                    imgEl.src = ev.target.result;
+                    wrapEl.classList.remove('d-none');
+                };
+                reader.readAsDataURL(file);
+            } else {
+                imgEl.src = '';
+                wrapEl.classList.add('d-none');
+            }
+        });
+    });
 });
 </script>
 

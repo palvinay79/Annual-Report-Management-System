@@ -516,23 +516,36 @@ include __DIR__ . '/includes/header.php';
 
                             <div class="mt-2">
                                 <?php if ($ftype === 'richtext'): ?>
-                                    <div class="p-3 bg-white rounded border">
+                                    <div class="p-3 bg-white rounded border rich-content-display">
                                         <?= trim((string)$val) !== '' ? sanitize_rich_html($val) : '<span class="text-muted fst-italic">No response provided</span>' ?>
                                     </div>
-                                <?php elseif ($ftype === 'file'): ?>
+                                <?php elseif ($ftype === 'file' || $ftype === 'image'): ?>
                                     <?php if ($fileRow): ?>
-                                        <div class="d-flex flex-wrap align-items-center gap-3 p-2 px-3 bg-white rounded border">
-                                            <div>
-                                                <i class="bi bi-file-earmark-arrow-down-fill text-primary me-1"></i>
-                                                <strong><?= htmlspecialchars($fileRow['original_name']) ?></strong>
-                                                <span class="text-muted small ms-2">(<?= format_file_size((int)$fileRow['file_size']) ?> &bull; Uploaded <?= format_datetime($fileRow['uploaded_at']) ?>)</span>
+                                        <?php $isImgRow = is_image_file_row($fileRow); ?>
+                                        <div class="p-3 bg-white rounded border">
+                                            <?php if ($isImgRow): ?>
+                                                <div class="mb-2">
+                                                    <a href="<?= base_url('download-file.php?id=' . $fileRow['id'] . '&inline=1') ?>" target="_blank" title="Open full image">
+                                                        <img src="<?= base_url('download-file.php?id=' . $fileRow['id'] . '&inline=1') ?>"
+                                                             alt="<?= htmlspecialchars($fileRow['original_name']) ?>"
+                                                             class="img-fluid rounded border"
+                                                             style="max-height: 280px; object-fit: contain; background: #f8fafc;">
+                                                    </a>
+                                                </div>
+                                            <?php endif; ?>
+                                            <div class="d-flex flex-wrap align-items-center gap-3">
+                                                <div>
+                                                    <i class="bi <?= $isImgRow ? 'bi-image text-info' : 'bi-file-earmark-arrow-down-fill text-primary' ?> me-1"></i>
+                                                    <strong><?= htmlspecialchars($fileRow['original_name']) ?></strong>
+                                                    <span class="text-muted small ms-2">(<?= format_file_size((int)$fileRow['file_size']) ?> &bull; Uploaded <?= format_datetime($fileRow['uploaded_at']) ?>)</span>
+                                                </div>
+                                                <a href="<?= base_url('download-file.php?id=' . $fileRow['id']) ?>" class="btn btn-sm btn-primary ms-auto">
+                                                    <i class="bi bi-download me-1"></i> Download <?= $isImgRow ? 'Image' : 'File' ?>
+                                                </a>
                                             </div>
-                                            <a href="<?= base_url('download-file.php?id=' . $fileRow['id']) ?>" class="btn btn-sm btn-primary ms-auto">
-                                                <i class="bi bi-download me-1"></i> Download File
-                                            </a>
                                         </div>
                                     <?php else: ?>
-                                        <span class="text-muted fst-italic">No file uploaded</span>
+                                        <span class="text-muted fst-italic"><?= $ftype === 'image' ? 'No image uploaded' : 'No file uploaded' ?></span>
                                     <?php endif; ?>
                                 <?php elseif ($ftype === 'checkbox'): ?>
                                     <?php
