@@ -42,7 +42,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     redirect('dashboard.php');
                 }
             } else {
-                $error = 'Invalid email address or password. Default test accounts use password: admin123';
+                $error = 'Invalid email address or password.';
             }
         } catch (Throwable $e) {
             $error = 'Login Query Error: ' . $e->getMessage();
@@ -113,15 +113,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <label for="login-email" class="form-label fw-semibold small text-secondary text-uppercase">Email Address</label>
                             <div class="input-group">
                                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-envelope"></i></span>
-                                <input type="email" class="form-control border-start-0 ps-0" id="login-email" name="email" placeholder="e.g. admin@iast.ac.in" required>
+                                <input type="email" class="form-control border-start-0 ps-0" id="login-email" name="email" placeholder="Enter your email address" required>
                             </div>
                         </div>
 
                         <div class="mb-4">
-                            <div class="d-flex justify-content-between align-items-center mb-1">
-                                <label for="login-password" class="form-label fw-semibold small text-secondary text-uppercase mb-0">Password</label>
-                                <span class="text-muted fs-9">Default: <code>admin123</code></span>
-                            </div>
+                            <label for="login-password" class="form-label fw-semibold small text-secondary text-uppercase">Password</label>
                             <div class="input-group">
                                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-lock"></i></span>
                                 <input type="password" class="form-control border-start-0 ps-0" id="login-password" name="password" placeholder="Enter your password" required>
@@ -133,60 +130,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         </button>
                     </form>
 
-                    <div class="text-center mb-3">
+                    <div class="text-center mb-0">
                         <span class="text-muted small">Don't have an account?</span>
                         <a href="<?= base_url('register.php') ?>" class="small fw-semibold text-primary text-decoration-none ms-1">
                             Register New Account &rarr;
                         </a>
-                    </div>
-
-                    <div class="text-center my-4 position-relative">
-                        <hr class="text-muted opacity-25">
-                        <span class="position-absolute top-50 start-50 translate-middle bg-white px-3 text-muted fs-9 fw-bold text-uppercase tracking-wide">
-                            Quick Access Accounts
-                        </span>
-                    </div>
-
-                    <div class="d-grid gap-2">
-                        <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="admin@iast.ac.in">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="badge bg-danger-subtle text-danger border border-danger border-opacity-25">ADMIN</span>
-                                <span class="fw-semibold text-dark small">System Administrator</span>
-                            </div>
-                            <span class="fs-9 text-primary fw-semibold">Full Access &rarr;</span>
-                        </button>
-
-                        <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="jdr@iast.ac.in">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="badge arms-badge-jdr">JDR</span>
-                                <span class="fw-semibold text-dark small">Prof. Arvind Deshmukh</span>
-                            </div>
-                            <span class="fs-9 text-primary fw-semibold">JDR Incharge &rarr;</span>
-                        </button>
-
-                        <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="hod.cse@iast.ac.in">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="badge arms-badge-hod">HOD</span>
-                                <span class="fw-semibold text-dark small">Dr. Sunita Verma</span>
-                            </div>
-                            <span class="fs-9 text-primary fw-semibold">HOD / Incharge (CSE) &rarr;</span>
-                        </button>
-
-                        <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="ananya@iast.ac.in">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">NODAL</span>
-                                <span class="fw-semibold text-dark small">Dr. Ananya Sharma</span>
-                            </div>
-                            <span class="fs-9 text-secondary fw-semibold">CSE Dept &rarr;</span>
-                        </button>
-
-                        <button type="button" class="btn btn-light border text-start btn-quick-login d-flex align-items-center justify-content-between p-2 px-3 rounded-3" data-email="nodal.jdr@iast.ac.in">
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">NODAL</span>
-                                <span class="fw-semibold text-dark small">Dr. Kavita Mehta</span>
-                            </div>
-                            <span class="fs-9 text-secondary fw-semibold">JDR Dept (Direct) &rarr;</span>
-                        </button>
                     </div>
                 </div>
 

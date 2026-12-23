@@ -1,6 +1,6 @@
 /**
  * ARMS Vanilla JavaScript Utilities
- * Handles AJAX forms, role switching, dynamic toasts, and status transitions.
+ * Handles AJAX forms, dynamic toasts, and TinyMCE syncing.
  */
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -11,22 +11,6 @@ document.addEventListener('DOMContentLoaded', function () {
             return new bootstrap.Tooltip(tooltipTriggerEl);
         });
     }
-
-    // Role Quick Switcher buttons
-    document.querySelectorAll('.btn-quick-login').forEach(btn => {
-        btn.addEventListener('click', function(e) {
-            e.preventDefault();
-            const email = this.dataset.email;
-            
-            const emailInput = document.getElementById('login-email');
-            const passInput = document.getElementById('login-password');
-            if (emailInput && passInput) {
-                emailInput.value = email;
-                passInput.value = 'admin123';
-                document.getElementById('login-form').submit();
-            }
-        });
-    });
 
     // Ensure TinyMCE syncs content into textareas before form submission
     document.querySelectorAll('form').forEach(form => {

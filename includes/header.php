@@ -72,41 +72,6 @@ if ($currentUser && !empty($currentUser['full_name'])) {
                     <?php endif; ?>
                 <?php endif; ?>
 
-                <!-- Quick Switch Account View -->
-                <div class="dropdown">
-                    <a class="btn btn-light border btn-sm dropdown-toggle fs-8 fw-semibold text-secondary" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-                        <i class="bi bi-arrow-left-right text-primary me-1"></i>
-                        <span class="d-none d-md-inline">Switch View</span>
-                    </a>
-                    <ul class="dropdown-menu dropdown-menu-end shadow border-0 rounded-3 p-1">
-                        <li><h6 class="dropdown-header fs-9 text-uppercase">Quick Role Preview</h6></li>
-                        <li>
-                            <a class="dropdown-item rounded-2 d-flex justify-content-between align-items-center gap-3 py-2" href="<?= base_url('api/auth.php?action=switch_role&role=ADMIN') ?>">
-                                <span class="fw-semibold small">Admin</span>
-                                <span class="badge bg-danger-subtle text-danger fs-9">Full Access</span>
-                            </a>
-                        </li>
-                        <li>
-                            <a class="dropdown-item rounded-2 d-flex justify-content-between align-items-center gap-3 py-2" href="<?= base_url('api/auth.php?action=switch_role&role=JDR') ?>">
-                                <span class="fw-semibold small">JDR Incharge</span>
-                                <span class="badge arms-badge-jdr fs-9">Final Approval</span>
-                            </a>
-                        </li>
-                        <li>
-                            <a class="dropdown-item rounded-2 d-flex justify-content-between align-items-center gap-3 py-2" href="<?= base_url('api/auth.php?action=switch_role&role=HOD') ?>">
-                                <span class="fw-semibold small">HOD / Incharge</span>
-                                <span class="badge arms-badge-hod fs-9">Dept Review</span>
-                            </a>
-                        </li>
-                        <li>
-                            <a class="dropdown-item rounded-2 d-flex justify-content-between align-items-center gap-3 py-2" href="<?= base_url('api/auth.php?action=switch_role&role=NODAL_OFFICER') ?>">
-                                <span class="fw-semibold small">Nodal Officer</span>
-                                <span class="badge bg-primary-subtle text-primary fs-9">Dept Modules</span>
-                            </a>
-                        </li>
-                    </ul>
-                </div>
-
                 <!-- User Chip (Links to My Profile) -->
                 <a href="<?= base_url('profile.php') ?>" class="d-none d-md-flex align-items-center gap-2 ps-2 border-start text-decoration-none" title="My Profile">
                     <div class="arms-avatar <?= is_admin() ? 'bg-danger-subtle text-danger' : (is_jdr() ? 'bg-warning-subtle text-warning-emphasis' : (is_hod() ? 'bg-info-subtle text-info-emphasis' : 'bg-primary-subtle text-primary')) ?>">

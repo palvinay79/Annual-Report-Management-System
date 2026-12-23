@@ -1,7 +1,7 @@
 <?php
 /**
  * Authentication API Handler
- * Handles legacy API requests, role switches, and AJAX submissions safely.
+ * Handles login API requests and form submissions safely.
  */
 require_once __DIR__ . '/../includes/auth.php';
 
@@ -17,27 +17,6 @@ try {
     if (!$db) {
         $dbErr = get_db_error() ?: 'Database connection could not be established. Please check config/db_config.php.';
         redirect('login.php?error=' . urlencode($dbErr));
-    }
-
-    // Role switcher
-    if ($action === 'switch_role') {
-        $role = strtoupper(trim($_GET['role'] ?? ROLE_ADMIN));
-        if ($role === ROLE_USER) {
-            $role = ROLE_NODAL;
-        }
-        if (!in_array($role, [ROLE_ADMIN, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
-            $role = ROLE_ADMIN;
-        }
-        $stmt = $db->prepare("SELECT * FROM users WHERE role = :role AND is_active = 1 AND approval_status = 'approved' ORDER BY id ASC LIMIT 1");
-        $stmt->execute([':role' => $role]);
-        $user = $stmt->fetch();
-
-        if ($user) {
-            login_user($user);
-            redirect('dashboard.php');
-        } else {
-            redirect('login.php?error=' . urlencode('No active approved account found for role: ' . get_role_label($role)));
-        }
     }
 
     // Standard Login Form Processing
@@ -62,7 +41,7 @@ try {
             redirect('dashboard.php');
         }
 
-        redirect('login.php?error=Invalid+credentials.+Default+test+password+is+admin123');
+        redirect('login.php?error=' . urlencode('Invalid email address or password.'));
     }
 
     echo json_encode(['status' => 'error', 'message' => 'Invalid action']);
