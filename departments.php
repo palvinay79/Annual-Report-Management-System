@@ -1,7 +1,7 @@
 <?php
 /**
- * Departments Management (JDR Admin Only)
- * Allows Admin to add, edit, activate/deactivate, and delete unlimited Departments.
+ * Departments Management (Admin Only)
+ * Allows Admin to add, edit, update, assign an Incharge (HOD / JDR), activate/deactivate, and delete Departments.
  * Users register under a Department, and Modules are assigned to Departments.
  */
 require_once __DIR__ . '/includes/auth.php';
@@ -24,9 +24,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     try {
         if ($action === 'add_department') {
-            $name = trim($_POST['name'] ?? '');
-            $code = strtoupper(preg_replace('/[^A-Za-z0-9_\-]/', '_', trim($_POST['code'] ?? '')));
-            $desc = trim($_POST['description'] ?? '');
+            $name       = trim($_POST['name'] ?? '');
+            $code       = strtoupper(preg_replace('/[^A-Za-z0-9_\-]/', '_', trim($_POST['code'] ?? '')));
+            $desc       = trim($_POST['description'] ?? '');
+            $inchargeId = !empty($_POST['incharge_user_id']) ? (int)$_POST['incharge_user_id'] : 0;
+            $isAct      = isset($_POST['is_active']) ? 1 : 1; // New departments default active
 
             if ($name === '' || $code === '') {
                 redirect('departments.php?error=' . urlencode('Department Name and Code are required.'));
@@ -38,26 +40,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 redirect('departments.php?error=' . urlencode('A department with that name or code already exists.'));
             }
 
+            $db->beginTransaction();
             $stmt = $db->prepare("
                 INSERT INTO departments (name, code, description, is_active, created_at, updated_at)
-                VALUES (:name, :code, :desc, 1, :cat, :uat)
+                VALUES (:name, :code, :desc, :act, :cat, :uat)
             ");
             $stmt->execute([
                 ':name' => $name,
                 ':code' => $code,
                 ':desc' => $desc !== '' ? $desc : null,
+                ':act'  => $isAct,
                 ':cat'  => $now,
                 ':uat'  => $now,
             ]);
-            redirect('departments.php?msg=' . urlencode('Department "' . $name . '" added successfully.'));
+            $newDeptId = (int)$db->lastInsertId();
+
+            $assignedMsg = '';
+            if ($inchargeId > 0) {
+                $stmtU = $db->prepare("SELECT id, full_name, role FROM users WHERE id = :uid AND role != :admin_role LIMIT 1");
+                $stmtU->execute([':uid' => $inchargeId, ':admin_role' => ROLE_ADMIN]);
+                $incUser = $stmtU->fetch();
+                if ($incUser) {
+                    // Keep JDR or HOD role intact; promote a Nodal Officer / legacy User to HOD when chosen as Incharge
+                    $newRole = in_array($incUser['role'], [ROLE_JDR, ROLE_HOD], true) ? $incUser['role'] : ROLE_HOD;
+                    $db->prepare("
+                        UPDATE users
+                        SET department_id = :did, department = :dname, role = :role, updated_at = :uat
+                        WHERE id = :uid
+                    ")->execute([
+                        ':did'   => $newDeptId,
+                        ':dname' => $name,
+                        ':role'  => $newRole,
+                        ':uat'   => $now,
+                        ':uid'   => $inchargeId,
+                    ]);
+                    $assignedMsg = ' and assigned ' . $incUser['full_name'] . ' as Incharge';
+                }
+            }
+            $db->commit();
+
+            redirect('departments.php?msg=' . urlencode('Department "' . $name . '" added successfully' . $assignedMsg . '.'));
         }
 
         if ($action === 'edit_department') {
-            $id    = (int)($_POST['department_id'] ?? 0);
-            $name  = trim($_POST['name'] ?? '');
-            $code  = strtoupper(preg_replace('/[^A-Za-z0-9_\-]/', '_', trim($_POST['code'] ?? '')));
-            $desc  = trim($_POST['description'] ?? '');
-            $isAct = !empty($_POST['is_active']) ? 1 : 0;
+            $id             = (int)($_POST['department_id'] ?? 0);
+            $name           = trim($_POST['name'] ?? '');
+            $code           = strtoupper(preg_replace('/[^A-Za-z0-9_\-]/', '_', trim($_POST['code'] ?? '')));
+            $desc           = trim($_POST['description'] ?? '');
+            $isAct          = !empty($_POST['is_active']) ? 1 : 0;
+            $inchargeId     = !empty($_POST['incharge_user_id']) ? (int)$_POST['incharge_user_id'] : 0;
+            $prevInchargeId = !empty($_POST['previous_incharge_id']) ? (int)$_POST['previous_incharge_id'] : 0;
 
             if ($id <= 0 || $name === '' || $code === '') {
                 redirect('departments.php?error=' . urlencode('Valid Department Name and Code are required.'));
@@ -69,6 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 redirect('departments.php?error=' . urlencode('Another department already uses that name or code.'));
             }
 
+            $db->beginTransaction();
             $stmt = $db->prepare("
                 UPDATE departments
                 SET name = :name, code = :code, description = :desc, is_active = :act, updated_at = :uat
@@ -87,19 +120,111 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->prepare("UPDATE users SET department = :name WHERE department_id = :id")
                ->execute([':name' => $name, ':id' => $id]);
 
+            // If the previous Incharge was explicitly replaced or cleared, unlink them from this department
+            if ($prevInchargeId > 0 && $prevInchargeId !== $inchargeId) {
+                $db->prepare("
+                    UPDATE users
+                    SET department_id = NULL, department = NULL, updated_at = :uat
+                    WHERE id = :prev_id AND department_id = :did AND role IN ('JDR', 'HOD')
+                ")->execute([
+                    ':uat'     => $now,
+                    ':prev_id' => $prevInchargeId,
+                    ':did'     => $id,
+                ]);
+            }
+
+            // Link the newly selected Incharge
+            if ($inchargeId > 0) {
+                $stmtU = $db->prepare("SELECT id, full_name, role FROM users WHERE id = :uid AND role != :admin_role LIMIT 1");
+                $stmtU->execute([':uid' => $inchargeId, ':admin_role' => ROLE_ADMIN]);
+                $incUser = $stmtU->fetch();
+                if ($incUser) {
+                    $newRole = in_array($incUser['role'], [ROLE_JDR, ROLE_HOD], true) ? $incUser['role'] : ROLE_HOD;
+                    $db->prepare("
+                        UPDATE users
+                        SET department_id = :did, department = :dname, role = :role, updated_at = :uat
+                        WHERE id = :uid
+                    ")->execute([
+                        ':did'   => $id,
+                        ':dname' => $name,
+                        ':role'  => $newRole,
+                        ':uat'   => $now,
+                        ':uid'   => $inchargeId,
+                    ]);
+                }
+            }
+            $db->commit();
+
             redirect('departments.php?msg=' . urlencode('Department "' . $name . '" updated successfully.'));
+        }
+
+        if ($action === 'toggle_status') {
+            $id = (int)($_POST['department_id'] ?? 0);
+            if ($id > 0) {
+                $stmtCur = $db->prepare("SELECT name, is_active FROM departments WHERE id = :id LIMIT 1");
+                $stmtCur->execute([':id' => $id]);
+                $curDept = $stmtCur->fetch();
+                if ($curDept) {
+                    $newStatus = ((int)$curDept['is_active'] === 1) ? 0 : 1;
+                    $db->prepare("UPDATE departments SET is_active = :act, updated_at = :uat WHERE id = :id")
+                       ->execute([':act' => $newStatus, ':uat' => $now, ':id' => $id]);
+                    $label = $newStatus === 1 ? 'activated' : 'deactivated';
+                    redirect('departments.php?msg=' . urlencode('Department "' . $curDept['name'] . '" ' . $label . '.'));
+                }
+            }
         }
 
         if ($action === 'delete_department') {
             $id = (int)($_POST['department_id'] ?? 0);
             if ($id > 0) {
-                $db->prepare("UPDATE users SET department_id = NULL, department = NULL WHERE department_id = :id")->execute([':id' => $id]);
+                $db->beginTransaction();
+                $db->prepare("UPDATE users SET department_id = NULL, department = NULL, updated_at = :uat WHERE department_id = :id")
+                   ->execute([':uat' => $now, ':id' => $id]);
                 $db->prepare("DELETE FROM departments WHERE id = :id")->execute([':id' => $id]);
-                redirect('departments.php?msg=' . urlencode('Department removed successfully.'));
+                $db->commit();
+                redirect('departments.php?msg=' . urlencode('Department removed successfully. Any previously linked users are now unassigned and can be assigned to another department.'));
             }
         }
     } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
         redirect('departments.php?error=' . urlencode('Operation failed: ' . $e->getMessage()));
+    }
+}
+
+// Fetch eligible users for the Incharge dropdown (non-Admin users, showing JDR & HOD first)
+$assignableUsers = $db->query("
+    SELECT u.id, u.full_name, u.email, u.role, u.department_id, u.is_active, u.approval_status,
+           d.name AS dept_name
+    FROM users u
+    LEFT JOIN departments d ON d.id = u.department_id
+    WHERE u.role IN ('JDR', 'HOD', 'NODAL_OFFICER', 'USER')
+    ORDER BY
+        CASE u.role WHEN 'JDR' THEN 0 WHEN 'HOD' THEN 1 ELSE 2 END ASC,
+        u.full_name ASC
+")->fetchAll();
+
+$jdrUsers = [];
+$hodUsers = [];
+$otherUsers = [];
+$deptInchargeMap = [];
+
+foreach ($assignableUsers as $au) {
+    if ($au['role'] === ROLE_JDR) {
+        $jdrUsers[] = $au;
+    } elseif ($au['role'] === ROLE_HOD) {
+        $hodUsers[] = $au;
+    } else {
+        $otherUsers[] = $au;
+    }
+
+    if (!empty($au['department_id']) && in_array($au['role'], [ROLE_JDR, ROLE_HOD], true)) {
+        $did = (int)$au['department_id'];
+        // Prefer JDR role if both JDR and HOD are linked to the same department
+        if (!isset($deptInchargeMap[$did]) || ($au['role'] === ROLE_JDR && $deptInchargeMap[$did]['role'] !== ROLE_JDR)) {
+            $deptInchargeMap[$did] = $au;
+        }
     }
 }
 
@@ -125,6 +250,37 @@ $stmtDepts = $db->prepare("
 ");
 $stmtDepts->execute($params);
 $departments = $stmtDepts->fetchAll();
+
+// Helper to render dropdown options for Department Incharge
+function render_incharge_options(array $jdrUsers, array $hodUsers, array $otherUsers): void {
+    $fmt = static function (array $u): string {
+        $deptInfo = !empty($u['dept_name']) ? ('Current: ' . $u['dept_name']) : 'Unassigned';
+        $inactive = ((int)($u['is_active'] ?? 1) !== 1) ? ' • Inactive' : '';
+        return htmlspecialchars($u['full_name'] . ' (' . $u['email'] . ') — ' . $deptInfo . $inactive);
+    };
+    echo '<option value="">-- No Incharge Assigned / Assign Later --</option>';
+    if (!empty($jdrUsers)) {
+        echo '<optgroup label="JDR Incharge">';
+        foreach ($jdrUsers as $u) {
+            echo '<option value="' . (int)$u['id'] . '" data-role="JDR">' . $fmt($u) . '</option>';
+        }
+        echo '</optgroup>';
+    }
+    if (!empty($hodUsers)) {
+        echo '<optgroup label="HOD / Incharge">';
+        foreach ($hodUsers as $u) {
+            echo '<option value="' . (int)$u['id'] . '" data-role="HOD">' . $fmt($u) . '</option>';
+        }
+        echo '</optgroup>';
+    }
+    if (!empty($otherUsers)) {
+        echo '<optgroup label="Other Users (Will be set as HOD / Incharge)">';
+        foreach ($otherUsers as $u) {
+            echo '<option value="' . (int)$u['id'] . '" data-role="NODAL_OFFICER">' . $fmt($u) . '</option>';
+        }
+        echo '</optgroup>';
+    }
+}
 
 include __DIR__ . '/includes/header.php';
 ?>
@@ -182,7 +338,7 @@ include __DIR__ . '/includes/header.php';
                 <thead>
                     <tr>
                         <th>Department Name &amp; Code</th>
-                        <th>Description</th>
+                        <th>Incharge (HOD / JDR)</th>
                         <th>Users</th>
                         <th>Assigned Modules</th>
                         <th>Status</th>
@@ -195,7 +351,7 @@ include __DIR__ . '/includes/header.php';
                             <td colspan="6" class="text-center py-5 text-muted">
                                 <i class="bi bi-buildings fs-1 d-block mb-2 opacity-50"></i>
                                 <div class="fw-semibold text-dark mb-1">No departments found</div>
-                                <p class="small mb-3">Click "Add Department" to create your first department.</p>
+                                <p class="small mb-3">Click "Add Department" to create a department and assign its Incharge (HOD / JDR Incharge).</p>
                                 <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addDepartmentModal">
                                     <i class="bi bi-plus-circle me-1"></i> Add Department
                                 </button>
@@ -203,13 +359,52 @@ include __DIR__ . '/includes/header.php';
                         </tr>
                     <?php else: ?>
                         <?php foreach ($departments as $d): ?>
+                            <?php
+                                $did = (int)$d['id'];
+                                $inc = $deptInchargeMap[$did] ?? null;
+                                $incId = $inc ? (int)$inc['id'] : 0;
+                            ?>
                             <tr>
                                 <td>
                                     <div class="fw-bold text-dark"><?= htmlspecialchars($d['name']) ?></div>
-                                    <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($d['code']) ?></span>
+                                    <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
+                                        <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($d['code']) ?></span>
+                                        <?php if (!empty($d['description'])): ?>
+                                            <span class="text-muted fs-9 text-truncate" style="max-width: 240px;" title="<?= htmlspecialchars($d['description']) ?>"><?= htmlspecialchars($d['description']) ?></span>
+                                        <?php endif; ?>
+                                    </div>
                                 </td>
-                                <td class="text-muted small">
-                                    <?= !empty($d['description']) ? htmlspecialchars($d['description']) : '<span class="fst-italic">—</span>' ?>
+                                <td>
+                                    <?php if ($inc): ?>
+                                        <div class="d-flex flex-column align-items-start">
+                                            <a href="<?= base_url('user-edit.php?id=' . $incId) ?>" class="fw-semibold text-dark text-decoration-none small">
+                                                <?= htmlspecialchars($inc['full_name']) ?>
+                                            </a>
+                                            <div class="d-flex align-items-center gap-1 mt-1">
+                                                <?php if ($inc['role'] === ROLE_JDR): ?>
+                                                    <span class="badge arms-badge-jdr fs-9"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
+                                                <?php else: ?>
+                                                    <span class="badge arms-badge-hod fs-9"><i class="bi bi-person-badge-fill me-1"></i>HOD / Incharge</span>
+                                                <?php endif; ?>
+                                                <span class="text-muted fs-9"><?= htmlspecialchars($inc['email']) ?></span>
+                                            </div>
+                                        </div>
+                                    <?php else: ?>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25 fs-9">Not Assigned</span>
+                                            <button type="button"
+                                                    class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold fs-8 btn-edit-dept"
+                                                    data-focus-incharge="1"
+                                                    data-id="<?= $did ?>"
+                                                    data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
+                                                    data-code="<?= htmlspecialchars($d['code'], ENT_QUOTES) ?>"
+                                                    data-description="<?= htmlspecialchars($d['description'] ?? '', ENT_QUOTES) ?>"
+                                                    data-incharge="<?= $incId ?>"
+                                                    data-active="<?= (int)$d['is_active'] ?>">
+                                                Assign
+                                            </button>
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
                                     <a href="<?= base_url('users.php?q=' . urlencode($d['name'])) ?>" class="badge bg-light text-dark border text-decoration-none">
@@ -217,7 +412,7 @@ include __DIR__ . '/includes/header.php';
                                     </a>
                                 </td>
                                 <td>
-                                    <a href="<?= base_url('assignments.php?department_id=' . (int)$d['id']) ?>" class="badge bg-primary text-decoration-none">
+                                    <a href="<?= base_url('assignments.php?department_id=' . $did) ?>" class="badge bg-primary text-decoration-none">
                                         <i class="bi bi-boxes me-1"></i><?= (int)$d['module_count'] ?> Modules
                                     </a>
                                 </td>
@@ -229,28 +424,43 @@ include __DIR__ . '/includes/header.php';
                                     <?php endif; ?>
                                 </td>
                                 <td class="text-end">
-                                    <div class="d-inline-flex gap-1">
-                                        <a href="<?= base_url('assignments.php?department_id=' . (int)$d['id']) ?>" class="btn btn-sm btn-outline-primary" title="Assign Modules to Department">
-                                            <i class="bi bi-boxes me-1"></i>Assign Modules
-                                        </a>
+                                    <div class="d-inline-flex flex-wrap justify-content-end gap-1">
                                         <button type="button"
-                                                class="btn btn-sm btn-outline-secondary btn-edit-dept"
-                                                title="Edit Department"
-                                                data-id="<?= (int)$d['id'] ?>"
+                                                class="btn btn-sm btn-outline-primary btn-edit-dept"
+                                                title="Edit Department & Incharge"
+                                                data-id="<?= $did ?>"
                                                 data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
                                                 data-code="<?= htmlspecialchars($d['code'], ENT_QUOTES) ?>"
                                                 data-description="<?= htmlspecialchars($d['description'] ?? '', ENT_QUOTES) ?>"
+                                                data-incharge="<?= $incId ?>"
                                                 data-active="<?= (int)$d['is_active'] ?>">
-                                            <i class="bi bi-pencil"></i>
+                                            <i class="bi bi-pencil-square me-1"></i>Edit
                                         </button>
-                                        <form action="<?= base_url('departments.php') ?>" method="POST" class="d-inline" onsubmit="return confirm('Delete department <?= htmlspecialchars($d['name'], ENT_QUOTES) ?>? Its module assignments will also be removed.');">
+                                        <a href="<?= base_url('assignments.php?department_id=' . $did) ?>" class="btn btn-sm btn-outline-secondary" title="Assign Modules to Department">
+                                            <i class="bi bi-boxes me-1"></i>Modules
+                                        </a>
+                                        <form action="<?= base_url('departments.php') ?>" method="POST" class="d-inline">
                                             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
-                                            <input type="hidden" name="action" value="delete_department">
-                                            <input type="hidden" name="department_id" value="<?= (int)$d['id'] ?>">
-                                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete Department">
-                                                <i class="bi bi-trash"></i>
-                                            </button>
+                                            <input type="hidden" name="action" value="toggle_status">
+                                            <input type="hidden" name="department_id" value="<?= $did ?>">
+                                            <?php if ((int)$d['is_active'] === 1): ?>
+                                                <button type="submit" class="btn btn-sm btn-outline-warning" title="Deactivate Department">
+                                                    <i class="bi bi-pause-circle"></i>
+                                                </button>
+                                            <?php else: ?>
+                                                <button type="submit" class="btn btn-sm btn-outline-success" title="Activate Department">
+                                                    <i class="bi bi-play-circle"></i>
+                                                </button>
+                                            <?php endif; ?>
                                         </form>
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-danger btn-delete-dept"
+                                                title="Delete Department"
+                                                data-id="<?= $did ?>"
+                                                data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
+                                                data-users="<?= (int)$d['user_count'] ?>">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
                                     </div>
                                 </td>
                             </tr>
@@ -275,11 +485,21 @@ include __DIR__ . '/includes/header.php';
             <div class="modal-body p-4">
                 <div class="mb-3">
                     <label class="form-label fw-semibold">Department Name <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control" name="name" placeholder="e.g. Biotechnology & Genetics" required>
+                    <input type="text" class="form-control" name="name" id="add-dept-name" placeholder="e.g. JDR or Biotechnology &amp; Genetics" required>
                 </div>
                 <div class="mb-3">
                     <label class="form-label fw-semibold">Department Code <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control font-monospace text-uppercase" name="code" placeholder="e.g. DEPT_BIO" required>
+                    <input type="text" class="form-control font-monospace text-uppercase" name="code" id="add-dept-code" placeholder="e.g. DEPT_JDR" required>
+                    <div class="form-text">Unique short code (letters, numbers, underscores).</div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Department Incharge (HOD / JDR Incharge)</label>
+                    <select class="form-select" name="incharge_user_id" id="add-dept-incharge">
+                        <?php render_incharge_options($jdrUsers, $hodUsers, $otherUsers); ?>
+                    </select>
+                    <div class="form-text">
+                        Assign an existing user to this department. An existing <strong>JDR Incharge</strong> keeps the JDR role; a Nodal Officer chosen here is promoted to <strong>HOD / Incharge</strong>.
+                    </div>
                 </div>
                 <div class="mb-0">
                     <label class="form-label fw-semibold">Description</label>
@@ -301,8 +521,9 @@ include __DIR__ . '/includes/header.php';
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
             <input type="hidden" name="action" value="edit_department">
             <input type="hidden" name="department_id" id="edit-dept-id">
+            <input type="hidden" name="previous_incharge_id" id="edit-dept-prev-incharge" value="0">
             <div class="modal-header bg-primary text-white">
-                <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>Edit Department</h5>
+                <h5 class="modal-title"><i class="bi bi-pencil-square me-2"></i>Edit &amp; Update Department</h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body p-4">
@@ -315,17 +536,55 @@ include __DIR__ . '/includes/header.php';
                     <input type="text" class="form-control font-monospace text-uppercase" name="code" id="edit-dept-code" required>
                 </div>
                 <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <label class="form-label fw-semibold mb-0" for="edit-dept-incharge">Department Incharge (HOD / JDR Incharge)</label>
+                        <a href="<?= base_url('users.php') ?>" class="small text-decoration-none">Manage Users &rarr;</a>
+                    </div>
+                    <select class="form-select" name="incharge_user_id" id="edit-dept-incharge">
+                        <?php render_incharge_options($jdrUsers, $hodUsers, $otherUsers); ?>
+                    </select>
+                    <div class="form-text">
+                        Select who manages this department. Changing this unlinks the previous HOD / JDR Incharge from this department without deleting their account.
+                    </div>
+                </div>
+                <div class="mb-3">
                     <label class="form-label fw-semibold">Description</label>
                     <textarea class="form-control" name="description" id="edit-dept-desc" rows="2"></textarea>
                 </div>
                 <div class="form-check form-switch">
                     <input class="form-check-input" type="checkbox" role="switch" name="is_active" value="1" id="edit-dept-active">
-                    <label class="form-check-label fw-semibold" for="edit-dept-active">Active</label>
+                    <label class="form-check-label fw-semibold" for="edit-dept-active">Department Active</label>
                 </div>
             </div>
             <div class="modal-footer bg-light">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="submit" class="btn btn-primary fw-semibold"><i class="bi bi-check-lg me-1"></i>Save Department</button>
+                <button type="submit" class="btn btn-primary fw-semibold"><i class="bi bi-check2-circle me-1"></i>Update Department</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal: Delete Department Confirmation -->
+<div class="modal fade" id="deleteDepartmentModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="<?= base_url('departments.php') ?>" method="POST" class="modal-content">
+            <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+            <input type="hidden" name="action" value="delete_department">
+            <input type="hidden" name="department_id" id="delete-dept-id">
+            <div class="modal-header bg-danger text-white">
+                <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill me-2"></i>Delete Department</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="mb-2">Are you sure you want to delete <strong id="delete-dept-name"></strong>?</p>
+                <div class="alert alert-warning py-2 px-3 small mb-0">
+                    <i class="bi bi-info-circle me-1"></i>
+                    Its module assignments will be removed, and <strong id="delete-dept-users">0</strong> linked user(s) (including any Incharge) will become <strong>Unassigned</strong> so you can link them to another department later. User accounts are <strong>not</strong> deleted.
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-danger fw-semibold"><i class="bi bi-trash me-1"></i>Delete Department</button>
             </div>
         </form>
     </div>
@@ -333,6 +592,25 @@ include __DIR__ . '/includes/header.php';
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    // Auto-suggest department code when typing name in Add modal
+    const addName = document.getElementById('add-dept-name');
+    const addCode = document.getElementById('add-dept-code');
+    let codeManuallyEdited = false;
+    if (addName && addCode) {
+        addCode.addEventListener('input', function () {
+            codeManuallyEdited = addCode.value.trim().length > 0;
+        });
+        addName.addEventListener('input', function () {
+            if (!codeManuallyEdited) {
+                const slug = addName.value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 16);
+                addCode.value = slug ? ('DEPT_' + slug) : '';
+            }
+        });
+    }
+
+    // Open Edit Department modal
+    const editModalEl = document.getElementById('editDepartmentModal');
+    const editModal = new bootstrap.Modal(editModalEl);
     document.querySelectorAll('.btn-edit-dept').forEach(btn => {
         btn.addEventListener('click', function () {
             document.getElementById('edit-dept-id').value = this.dataset.id;
@@ -340,7 +618,24 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('edit-dept-code').value = this.dataset.code;
             document.getElementById('edit-dept-desc').value = this.dataset.description || '';
             document.getElementById('edit-dept-active').checked = (this.dataset.active === '1');
-            new bootstrap.Modal(document.getElementById('editDepartmentModal')).show();
+            const incVal = this.dataset.incharge && this.dataset.incharge !== '0' ? this.dataset.incharge : '';
+            document.getElementById('edit-dept-incharge').value = incVal;
+            document.getElementById('edit-dept-prev-incharge').value = incVal || '0';
+            editModal.show();
+            if (this.dataset.focusIncharge === '1') {
+                setTimeout(() => document.getElementById('edit-dept-incharge').focus(), 250);
+            }
+        });
+    });
+
+    // Open Delete Department confirmation modal
+    const delModal = new bootstrap.Modal(document.getElementById('deleteDepartmentModal'));
+    document.querySelectorAll('.btn-delete-dept').forEach(btn => {
+        btn.addEventListener('click', function () {
+            document.getElementById('delete-dept-id').value = this.dataset.id;
+            document.getElementById('delete-dept-name').textContent = this.dataset.name;
+            document.getElementById('delete-dept-users').textContent = this.dataset.users || '0';
+            delModal.show();
         });
     });
 });

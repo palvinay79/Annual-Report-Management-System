@@ -241,9 +241,12 @@ include __DIR__ . '/includes/header.php';
                             </div>
 
                             <div class="col-md-6">
-                                <label class="form-label fw-semibold">Department <?= !$isEditingSelf ? '<span class="text-danger">*</span>' : '' ?></label>
-                                <?php $curDeptId = isset($_POST['department_id']) ? (int)$_POST['department_id'] : (int)($targetUser['department_id'] ?? 0); ?>
-                                <select class="form-select" name="department_id" <?= !$isEditingSelf ? 'required' : '' ?>>
+                                <label class="form-label fw-semibold">Department <span class="text-danger" id="edit-user-dept-req" style="display:<?= (!$isEditingSelf && in_array(strtoupper($_POST['role'] ?? ($targetUser['role'] ?? ROLE_NODAL)), [ROLE_HOD, ROLE_NODAL, ROLE_USER], true)) ? 'inline' : 'none' ?>;">*</span></label>
+                                <?php
+                                    $curDeptId = isset($_POST['department_id']) ? (int)$_POST['department_id'] : (int)($targetUser['department_id'] ?? 0);
+                                    $needDeptInitial = !$isEditingSelf && in_array(strtoupper($_POST['role'] ?? ($targetUser['role'] ?? ROLE_NODAL)), [ROLE_HOD, ROLE_NODAL, ROLE_USER], true);
+                                ?>
+                                <select class="form-select" name="department_id" id="edit-user-dept" <?= $needDeptInitial ? 'required' : '' ?>>
                                     <option value="">-- Select Department --</option>
                                     <?php foreach ($allDepts as $d): ?>
                                         <option value="<?= (int)$d['id'] ?>" <?= ($curDeptId === (int)$d['id']) ? 'selected' : '' ?>>
@@ -251,7 +254,7 @@ include __DIR__ . '/includes/header.php';
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
-                                <div class="form-text">Users inherit module access from their registered department.</div>
+                                <div class="form-text">Required for Nodal Officers and HOD / Incharge. Optional for Admin and JDR Incharge.</div>
                             </div>
 
                             <div class="col-md-6">
@@ -274,7 +277,7 @@ include __DIR__ . '/includes/header.php';
                                             $selectedRole = ROLE_NODAL;
                                         }
                                     ?>
-                                    <select class="form-select" name="role">
+                                    <select class="form-select" name="role" id="edit-user-role">
                                         <option value="NODAL_OFFICER" <?= ($selectedRole === ROLE_NODAL) ? 'selected' : '' ?>>Nodal Officer (Fills &amp; Submits Dept Modules)</option>
                                         <option value="HOD" <?= ($selectedRole === ROLE_HOD) ? 'selected' : '' ?>>HOD / Incharge (Reviews &amp; Forwards to JDR)</option>
                                         <option value="JDR" <?= ($selectedRole === ROLE_JDR) ? 'selected' : '' ?>>JDR Incharge (Final Approver for All Depts)</option>
@@ -373,5 +376,22 @@ include __DIR__ . '/includes/header.php';
         </div>
     </div>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const roleSel = document.getElementById('edit-user-role');
+    const deptSel = document.getElementById('edit-user-dept');
+    const deptReq = document.getElementById('edit-user-dept-req');
+    if (roleSel && deptSel && deptReq) {
+        const syncDeptReq = () => {
+            const needDept = roleSel.value === 'NODAL_OFFICER' || roleSel.value === 'HOD';
+            deptSel.required = needDept;
+            deptReq.style.display = needDept ? 'inline' : 'none';
+        };
+        roleSel.addEventListener('change', syncDeptReq);
+        syncDeptReq();
+    }
+});
+</script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>
