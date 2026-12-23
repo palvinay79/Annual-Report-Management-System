@@ -32,8 +32,10 @@ $hodDeptModules = [];
 $jdrQueue = [];
 $jdrStats = ['pending' => 0, 'returned' => 0, 'approved' => 0, 'total' => 0, 'direct_pending' => 0];
 
+$unseenSubsInfo = ['total' => 0, 'jdr_approved' => 0];
 if ($isAdmin) {
     $stats = get_admin_stats();
+    $unseenSubsInfo = get_admin_unseen_submissions_info((int)$user['id'], $currentYearId);
 
     $recentUsers = $db->query("
         SELECT u.*,
@@ -398,6 +400,26 @@ include __DIR__ . '/includes/header.php';
                 </div>
                 <a href="<?= base_url('users.php?filter=pending') ?>" class="btn btn-warning btn-sm fw-semibold">
                     <i class="bi bi-check2-square me-1"></i> Review &amp; Approve
+                </a>
+            </div>
+        <?php endif; ?>
+
+        <?php if (($unseenSubsInfo['total'] ?? 0) > 0): ?>
+            <div class="alert <?= ($unseenSubsInfo['jdr_approved'] ?? 0) > 0 ? 'alert-success border-success' : 'alert-info border-info' ?> d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm mb-4">
+                <div class="d-flex align-items-center">
+                    <i class="bi <?= ($unseenSubsInfo['jdr_approved'] ?? 0) > 0 ? 'bi-patch-check-fill text-success' : 'bi-inbox-fill text-info-emphasis' ?> fs-4 me-3"></i>
+                    <div>
+                        <div class="fw-bold text-dark">
+                            <?= (int)$unseenSubsInfo['total'] ?> New Form Submission<?= ((int)$unseenSubsInfo['total'] > 1) ? 's' : '' ?>
+                            <?php if (($unseenSubsInfo['jdr_approved'] ?? 0) > 0): ?>
+                                (<?= (int)$unseenSubsInfo['jdr_approved'] ?> Approved by JDR Incharge)
+                            <?php endif; ?>
+                        </div>
+                        <div class="small text-secondary">Open Form Submissions to view the latest submitted and updated reports.</div>
+                    </div>
+                </div>
+                <a href="<?= base_url('module-submissions.php') ?>" class="btn <?= ($unseenSubsInfo['jdr_approved'] ?? 0) > 0 ? 'btn-success' : 'btn-primary' ?> btn-sm fw-semibold">
+                    <i class="bi bi-inbox-fill me-1"></i> View Submissions
                 </a>
             </div>
         <?php endif; ?>

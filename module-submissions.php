@@ -10,6 +10,12 @@ require_once __DIR__ . '/includes/form_helpers.php';
 require_admin();
 $db = getDb();
 $csrfToken = get_csrf_token();
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    $adminUser = get_current_user_data();
+    if ($adminUser && !empty($adminUser['id'])) {
+        mark_admin_submissions_seen((int)$adminUser['id']);
+    }
+}
 
 $moduleId = !empty($_GET['module_id']) ? (int)$_GET['module_id'] : 0;
 $module   = null;

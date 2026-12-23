@@ -42,21 +42,14 @@ if ($user && !$isAdmin && !$isJdr && !$isHod) {
             $pendingUsersCount = (int)$dbSb->query("SELECT COUNT(*) FROM users WHERE approval_status = 'pending'")->fetchColumn();
             $activeYr = get_current_annual_year();
             $activeYrId = $activeYr ? (int)$activeYr['id'] : 0;
+            $unseenInfo = get_admin_unseen_submissions_info((int)$user['id'], $activeYrId);
+            $adminSubmissionsCount = (int)$unseenInfo['total'];
+            $adminJdrApprovedCount = (int)$unseenInfo['jdr_approved'];
             if ($activeYrId > 0) {
-                $stmtSubCnt = $dbSb->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status != 'draft'");
-                $stmtSubCnt->execute([':yid' => $activeYrId]);
-                $adminSubmissionsCount = (int)$stmtSubCnt->fetchColumn();
-
-                $stmtAppCnt = $dbSb->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status = 'jdr_approved'");
-                $stmtAppCnt->execute([':yid' => $activeYrId]);
-                $adminJdrApprovedCount = (int)$stmtAppCnt->fetchColumn();
-
                 $stmtRevCnt = $dbSb->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status IN ('pending_hod', 'submitted', 'forwarded_to_jdr')");
                 $stmtRevCnt->execute([':yid' => $activeYrId]);
                 $adminReviewQueueCount = (int)$stmtRevCnt->fetchColumn();
             } else {
-                $adminSubmissionsCount = (int)$dbSb->query("SELECT COUNT(*) FROM form_submissions WHERE status != 'draft'")->fetchColumn();
-                $adminJdrApprovedCount = (int)$dbSb->query("SELECT COUNT(*) FROM form_submissions WHERE status = 'jdr_approved'")->fetchColumn();
                 $adminReviewQueueCount = (int)$dbSb->query("SELECT COUNT(*) FROM form_submissions WHERE status IN ('pending_hod', 'submitted', 'forwarded_to_jdr')")->fetchColumn();
             }
         }

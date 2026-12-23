@@ -243,3 +243,56 @@ function get_admin_stats(): array {
         'returned_by_jdr_count'    => $returnedJdrCount,
     ];
 }
+
+/**
+ * Returns unseen (new or updated since Admin last visited Form Submissions) non-draft submission counts.
+ */
+function get_admin_unseen_submissions_info(int $adminUserId, int $yearId = 0): array {
+    $db = getDb();
+    if (!$db || $adminUserId <= 0) {
+        return ['total' => 0, 'jdr_approved' => 0];
+    }
+    try {
+        $lastSeen = get_app_setting($db, 'admin_seen_submissions_u' . $adminUserId) ?? '';
+        $where = ["status != 'draft'"];
+        $params = [];
+        if ($yearId > 0) {
+            $where[] = 'annual_year_id = :yid';
+            $params[':yid'] = $yearId;
+        }
+        if ($lastSeen !== '') {
+            $where[] = 'COALESCE(updated_at, submitted_at, created_at) > :seen';
+            $params[':seen'] = $lastSeen;
+        }
+        $whereSql = implode(' AND ', $where);
+
+        $stmtTotal = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE {$whereSql}");
+        $stmtTotal->execute($params);
+        $total = (int)$stmtTotal->fetchColumn();
+
+        $stmtApp = $db->prepare("SELECT COUNT(*) FROM form_submissions WHERE {$whereSql} AND status = 'jdr_approved'");
+        $stmtApp->execute($params);
+        $jdrApproved = (int)$stmtApp->fetchColumn();
+
+        return ['total' => $total, 'jdr_approved' => $jdrApproved];
+    } catch (Throwable $e) {
+        return ['total' => 0, 'jdr_approved' => 0];
+    }
+}
+
+/**
+ * Marks all current non-draft form submissions as seen for the given Admin user.
+ */
+function mark_admin_submissions_seen(int $adminUserId): void {
+    $db = getDb();
+    if (!$db || $adminUserId <= 0) {
+        return;
+    }
+    try {
+        $maxTs = $db->query("SELECT MAX(COALESCE(updated_at, submitted_at, created_at)) FROM form_submissions WHERE status != 'draft'")->fetchColumn();
+        $marker = ($maxTs && is_string($maxTs) && trim($maxTs) !== '') ? trim($maxTs) : date('Y-m-d H:i:s');
+        set_app_setting($db, 'admin_seen_submissions_u' . $adminUserId, $marker);
+    } catch (Throwable $e) {
+        // Non-fatal
+    }
+}
