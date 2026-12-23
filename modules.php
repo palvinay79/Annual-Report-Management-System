@@ -285,26 +285,38 @@ include __DIR__ . '/includes/header.php';
                             </button>
                         <?php endif; ?>
                         <button type="button"
-                                class="btn btn-sm btn-outline-primary btn-add-submodule"
+                                class="btn btn-sm btn-outline-primary btn-icon-sm btn-add-submodule"
                                 data-parent-id="<?= (int)$mod['id'] ?>"
-                                data-parent-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>">
-                            <i class="bi bi-plus-lg me-1"></i>Add Sub-Module
+                                data-parent-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
+                                data-bs-toggle="tooltip"
+                                data-bs-placement="top"
+                                title="Add Sub-Module"
+                                aria-label="Add Sub-Module">
+                            <i class="bi bi-plus-lg"></i>
                         </button>
                         <button type="button"
-                                class="btn btn-sm btn-outline-secondary btn-edit-module"
+                                class="btn btn-sm btn-outline-secondary btn-icon-sm btn-edit-module"
                                 data-id="<?= (int)$mod['id'] ?>"
                                 data-parent-id="0"
                                 data-has-children="<?= $subCount > 0 ? '1' : '0' ?>"
                                 data-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
                                 data-description="<?= htmlspecialchars($mod['description'] ?? '', ENT_QUOTES) ?>"
-                                data-icon="<?= htmlspecialchars($mod['icon'] ?: 'bi-box-seam', ENT_QUOTES) ?>">
-                            <i class="bi bi-pencil me-1"></i>Edit
+                                data-icon="<?= htmlspecialchars($mod['icon'] ?: 'bi-box-seam', ENT_QUOTES) ?>"
+                                data-bs-toggle="tooltip"
+                                data-bs-placement="top"
+                                title="Edit Module"
+                                aria-label="Edit Module">
+                            <i class="bi bi-pencil"></i>
                         </button>
                         <button type="button"
-                                class="btn btn-sm btn-outline-danger btn-delete-module"
+                                class="btn btn-sm btn-outline-danger btn-icon-sm btn-delete-module"
                                 data-id="<?= (int)$mod['id'] ?>"
                                 data-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
-                                data-sub-count="<?= $subCount ?>">
+                                data-sub-count="<?= $subCount ?>"
+                                data-bs-toggle="tooltip"
+                                data-bs-placement="top"
+                                title="Delete Module"
+                                aria-label="Delete Module">
                             <i class="bi bi-trash"></i>
                         </button>
                     </div>
@@ -412,22 +424,28 @@ include __DIR__ . '/includes/header.php';
                                                     <i class="bi bi-inbox-fill"></i>
                                                 </a>
                                                 <button type="button"
-                                                        class="btn btn-sm btn-outline-secondary btn-edit-module"
+                                                        class="btn btn-sm btn-outline-secondary btn-icon-sm btn-edit-module"
                                                         data-id="<?= (int)$sm['id'] ?>"
                                                         data-parent-id="<?= (int)$mod['id'] ?>"
                                                         data-has-children="0"
                                                         data-name="<?= htmlspecialchars($sm['name'], ENT_QUOTES) ?>"
                                                         data-description="<?= htmlspecialchars($sm['description'] ?? '', ENT_QUOTES) ?>"
                                                         data-icon="<?= htmlspecialchars($sm['icon'] ?: 'bi-file-earmark-text', ENT_QUOTES) ?>"
-                                                        title="Edit Sub-Module">
+                                                        data-bs-toggle="tooltip"
+                                                        data-bs-placement="top"
+                                                        title="Edit Sub-Module"
+                                                        aria-label="Edit Sub-Module">
                                                     <i class="bi bi-pencil"></i>
                                                 </button>
                                                 <button type="button"
-                                                        class="btn btn-sm btn-outline-danger btn-delete-module"
+                                                        class="btn btn-sm btn-outline-danger btn-icon-sm btn-delete-module"
                                                         data-id="<?= (int)$sm['id'] ?>"
                                                         data-name="<?= htmlspecialchars($sm['name'], ENT_QUOTES) ?>"
                                                         data-sub-count="0"
-                                                        title="Delete Sub-Module">
+                                                        data-bs-toggle="tooltip"
+                                                        data-bs-placement="top"
+                                                        title="Delete Sub-Module"
+                                                        aria-label="Delete Sub-Module">
                                                     <i class="bi bi-trash"></i>
                                                 </button>
                                             </div>
@@ -641,6 +659,12 @@ document.addEventListener('DOMContentLoaded', function () {
         document.querySelectorAll('.submods-collapse').forEach(panel => {
             bootstrap.Collapse.getOrCreateInstance(panel, { toggle: false }).hide();
         });
+    });
+
+    // Initialize Bootstrap tooltips on icon-only action buttons and hide on click
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(el => {
+        const tip = bootstrap.Tooltip.getOrCreateInstance(el, { trigger: 'hover focus' });
+        el.addEventListener('click', () => tip.hide());
     });
 });
 </script>
