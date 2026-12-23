@@ -53,7 +53,6 @@ include __DIR__ . '/includes/header.php';
                 <div class="card border-0 shadow-sm rounded-3 h-100">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                         <div class="d-flex align-items-center">
-                            <span class="badge bg-primary fs-7 me-2 font-monospace"><?= htmlspecialchars($dept['code']) ?></span>
                             <h5 class="fw-bold mb-0 text-dark"><?= htmlspecialchars($dept['name']) ?></h5>
                         </div>
                         <?= render_status_badge($subStatus) ?>

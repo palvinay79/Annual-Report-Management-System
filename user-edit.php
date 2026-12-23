@@ -250,7 +250,7 @@ include __DIR__ . '/includes/header.php';
                                     <option value="">-- Select Department --</option>
                                     <?php foreach ($allDepts as $d): ?>
                                         <option value="<?= (int)$d['id'] ?>" <?= ($curDeptId === (int)$d['id']) ? 'selected' : '' ?>>
-                                            <?= htmlspecialchars($d['name']) ?> (<?= htmlspecialchars($d['code']) ?>)<?= ((int)$d['is_active'] !== 1) ? ' [Inactive]' : '' ?>
+                                            <?= htmlspecialchars($d['name']) ?><?= ((int)$d['is_active'] !== 1) ? ' [Inactive]' : '' ?>
                                         </option>
                                     <?php endforeach; ?>
                                 </select>

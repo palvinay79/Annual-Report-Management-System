@@ -30,14 +30,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $inchargeId = !empty($_POST['incharge_user_id']) ? (int)$_POST['incharge_user_id'] : 0;
             $isAct      = isset($_POST['is_active']) ? 1 : 1; // New departments default active
 
-            if ($name === '' || $code === '') {
-                redirect('departments.php?error=' . urlencode('Department Name and Code are required.'));
+            if ($name === '') {
+                redirect('departments.php?error=' . urlencode('Department Name is required.'));
+            }
+
+            // Auto-generate an internal unique code if none is provided
+            if ($code === '') {
+                $slug = strtoupper(preg_replace('/[^A-Za-z0-9]+/', '_', $name));
+                $slug = trim($slug, '_');
+                $slug = $slug !== '' ? substr($slug, 0, 20) : 'DEPT';
+                $baseCode = 'DEPT_' . $slug;
+                $code = $baseCode;
+                $suffix = 2;
+                $chkCode = $db->prepare("SELECT id FROM departments WHERE UPPER(code) = UPPER(:c) LIMIT 1");
+                while (true) {
+                    $chkCode->execute([':c' => $code]);
+                    if (!$chkCode->fetch()) {
+                        break;
+                    }
+                    $code = $baseCode . '_' . $suffix;
+                    $suffix++;
+                }
             }
 
             $chk = $db->prepare("SELECT id FROM departments WHERE LOWER(name) = LOWER(:n) OR UPPER(code) = UPPER(:c) LIMIT 1");
             $chk->execute([':n' => $name, ':c' => $code]);
             if ($chk->fetch()) {
-                redirect('departments.php?error=' . urlencode('A department with that name or code already exists.'));
+                redirect('departments.php?error=' . urlencode('A department with that name already exists.'));
             }
 
             $db->beginTransaction();
@@ -91,14 +110,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $inchargeId     = !empty($_POST['incharge_user_id']) ? (int)$_POST['incharge_user_id'] : 0;
             $prevInchargeId = !empty($_POST['previous_incharge_id']) ? (int)$_POST['previous_incharge_id'] : 0;
 
-            if ($id <= 0 || $name === '' || $code === '') {
-                redirect('departments.php?error=' . urlencode('Valid Department Name and Code are required.'));
+            if ($id <= 0 || $name === '') {
+                redirect('departments.php?error=' . urlencode('Valid Department Name is required.'));
             }
 
-            $chk = $db->prepare("SELECT id FROM departments WHERE (LOWER(name) = LOWER(:n) OR UPPER(code) = UPPER(:c)) AND id != :id LIMIT 1");
-            $chk->execute([':n' => $name, ':c' => $code, ':id' => $id]);
+            // Preserve existing internal department code if not provided
+            if ($code === '') {
+                $stmtCurCode = $db->prepare("SELECT code FROM departments WHERE id = :id LIMIT 1");
+                $stmtCurCode->execute([':id' => $id]);
+                $code = (string)($stmtCurCode->fetchColumn() ?: '');
+                if ($code === '') {
+                    redirect('departments.php?error=' . urlencode('Department not found.'));
+                }
+            }
+
+            $chk = $db->prepare("SELECT id FROM departments WHERE LOWER(name) = LOWER(:n) AND id != :id LIMIT 1");
+            $chk->execute([':n' => $name, ':id' => $id]);
             if ($chk->fetch()) {
-                redirect('departments.php?error=' . urlencode('Another department already uses that name or code.'));
+                redirect('departments.php?error=' . urlencode('Another department already uses that name.'));
             }
 
             $db->beginTransaction();
@@ -324,7 +353,7 @@ include __DIR__ . '/includes/header.php';
             <form action="<?= base_url('departments.php') ?>" method="GET" class="d-flex gap-2">
                 <div class="input-group input-group-sm" style="min-width: 240px;">
                     <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
-                    <input type="text" class="form-control border-start-0" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Search department or code...">
+                    <input type="text" class="form-control border-start-0" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Search department name...">
                     <?php if ($search !== ''): ?>
                         <a href="<?= base_url('departments.php') ?>" class="btn btn-outline-secondary" title="Clear"><i class="bi bi-x"></i></a>
                     <?php endif; ?>
@@ -337,7 +366,7 @@ include __DIR__ . '/includes/header.php';
             <table class="table table-arms align-middle mb-0">
                 <thead>
                     <tr>
-                        <th>Department Name &amp; Code</th>
+                        <th>Department Name</th>
                         <th>Incharge (HOD / JDR)</th>
                         <th>Users</th>
                         <th>Assigned Modules</th>
@@ -367,12 +396,9 @@ include __DIR__ . '/includes/header.php';
                             <tr>
                                 <td>
                                     <div class="fw-bold text-dark"><?= htmlspecialchars($d['name']) ?></div>
-                                    <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
-                                        <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($d['code']) ?></span>
-                                        <?php if (!empty($d['description'])): ?>
-                                            <span class="text-muted fs-9 text-truncate" style="max-width: 240px;" title="<?= htmlspecialchars($d['description']) ?>"><?= htmlspecialchars($d['description']) ?></span>
-                                        <?php endif; ?>
-                                    </div>
+                                    <?php if (!empty($d['description'])): ?>
+                                        <div class="text-muted fs-9 text-truncate mt-1" style="max-width: 280px;" title="<?= htmlspecialchars($d['description']) ?>"><?= htmlspecialchars($d['description']) ?></div>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
                                     <?php if ($inc): ?>
@@ -397,7 +423,6 @@ include __DIR__ . '/includes/header.php';
                                                     data-focus-incharge="1"
                                                     data-id="<?= $did ?>"
                                                     data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
-                                                    data-code="<?= htmlspecialchars($d['code'], ENT_QUOTES) ?>"
                                                     data-description="<?= htmlspecialchars($d['description'] ?? '', ENT_QUOTES) ?>"
                                                     data-incharge="<?= $incId ?>"
                                                     data-active="<?= (int)$d['is_active'] ?>">
@@ -430,7 +455,6 @@ include __DIR__ . '/includes/header.php';
                                                 title="Edit Department & Incharge"
                                                 data-id="<?= $did ?>"
                                                 data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
-                                                data-code="<?= htmlspecialchars($d['code'], ENT_QUOTES) ?>"
                                                 data-description="<?= htmlspecialchars($d['description'] ?? '', ENT_QUOTES) ?>"
                                                 data-incharge="<?= $incId ?>"
                                                 data-active="<?= (int)$d['is_active'] ?>">
@@ -488,11 +512,6 @@ include __DIR__ . '/includes/header.php';
                     <input type="text" class="form-control" name="name" id="add-dept-name" placeholder="e.g. JDR or Biotechnology &amp; Genetics" required>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label fw-semibold">Department Code <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control font-monospace text-uppercase" name="code" id="add-dept-code" placeholder="e.g. DEPT_JDR" required>
-                    <div class="form-text">Unique short code (letters, numbers, underscores).</div>
-                </div>
-                <div class="mb-3">
                     <label class="form-label fw-semibold">Department Incharge (HOD / JDR Incharge)</label>
                     <select class="form-select" name="incharge_user_id" id="add-dept-incharge">
                         <?php render_incharge_options($jdrUsers, $hodUsers, $otherUsers); ?>
@@ -530,10 +549,6 @@ include __DIR__ . '/includes/header.php';
                 <div class="mb-3">
                     <label class="form-label fw-semibold">Department Name <span class="text-danger">*</span></label>
                     <input type="text" class="form-control" name="name" id="edit-dept-name" required>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Department Code <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control font-monospace text-uppercase" name="code" id="edit-dept-code" required>
                 </div>
                 <div class="mb-3">
                     <div class="d-flex justify-content-between align-items-center mb-1">
@@ -592,22 +607,6 @@ include __DIR__ . '/includes/header.php';
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    // Auto-suggest department code when typing name in Add modal
-    const addName = document.getElementById('add-dept-name');
-    const addCode = document.getElementById('add-dept-code');
-    let codeManuallyEdited = false;
-    if (addName && addCode) {
-        addCode.addEventListener('input', function () {
-            codeManuallyEdited = addCode.value.trim().length > 0;
-        });
-        addName.addEventListener('input', function () {
-            if (!codeManuallyEdited) {
-                const slug = addName.value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 16);
-                addCode.value = slug ? ('DEPT_' + slug) : '';
-            }
-        });
-    }
-
     // Open Edit Department modal
     const editModalEl = document.getElementById('editDepartmentModal');
     const editModal = new bootstrap.Modal(editModalEl);
@@ -615,7 +614,6 @@ document.addEventListener('DOMContentLoaded', function () {
         btn.addEventListener('click', function () {
             document.getElementById('edit-dept-id').value = this.dataset.id;
             document.getElementById('edit-dept-name').value = this.dataset.name;
-            document.getElementById('edit-dept-code').value = this.dataset.code;
             document.getElementById('edit-dept-desc').value = this.dataset.description || '';
             document.getElementById('edit-dept-active').checked = (this.dataset.active === '1');
             const incVal = this.dataset.incharge && this.dataset.incharge !== '0' ? this.dataset.incharge : '';

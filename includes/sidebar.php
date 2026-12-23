@@ -21,6 +21,9 @@ $sidebarMyModules = [];
 $pendingUsersCount = 0;
 $hodPendingCount = 0;
 $jdrPendingCount = 0;
+$adminSubmissionsCount = 0;
+$adminJdrApprovedCount = 0;
+$adminReviewQueueCount = 0;
 if ($user && !$isAdmin && !$isJdr && !$isHod) {
     $sidebarMyModules = get_user_assigned_modules((int)$user['id']);
 } elseif ($user && $isJdr) {
@@ -37,9 +40,31 @@ if ($user && !$isAdmin && !$isJdr && !$isHod) {
         $dbSb = getDb();
         if ($dbSb) {
             $pendingUsersCount = (int)$dbSb->query("SELECT COUNT(*) FROM users WHERE approval_status = 'pending'")->fetchColumn();
+            $activeYr = get_current_annual_year();
+            $activeYrId = $activeYr ? (int)$activeYr['id'] : 0;
+            if ($activeYrId > 0) {
+                $stmtSubCnt = $dbSb->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status != 'draft'");
+                $stmtSubCnt->execute([':yid' => $activeYrId]);
+                $adminSubmissionsCount = (int)$stmtSubCnt->fetchColumn();
+
+                $stmtAppCnt = $dbSb->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status = 'jdr_approved'");
+                $stmtAppCnt->execute([':yid' => $activeYrId]);
+                $adminJdrApprovedCount = (int)$stmtAppCnt->fetchColumn();
+
+                $stmtRevCnt = $dbSb->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status IN ('pending_hod', 'submitted', 'forwarded_to_jdr')");
+                $stmtRevCnt->execute([':yid' => $activeYrId]);
+                $adminReviewQueueCount = (int)$stmtRevCnt->fetchColumn();
+            } else {
+                $adminSubmissionsCount = (int)$dbSb->query("SELECT COUNT(*) FROM form_submissions WHERE status != 'draft'")->fetchColumn();
+                $adminJdrApprovedCount = (int)$dbSb->query("SELECT COUNT(*) FROM form_submissions WHERE status = 'jdr_approved'")->fetchColumn();
+                $adminReviewQueueCount = (int)$dbSb->query("SELECT COUNT(*) FROM form_submissions WHERE status IN ('pending_hod', 'submitted', 'forwarded_to_jdr')")->fetchColumn();
+            }
         }
     } catch (Throwable $e) {
         $pendingUsersCount = 0;
+        $adminSubmissionsCount = 0;
+        $adminJdrApprovedCount = 0;
+        $adminReviewQueueCount = 0;
     }
 }
 
@@ -127,15 +152,21 @@ if (!empty($user['full_name'])) {
                 </a>
             </li>
             <li class="nav-item">
-                <a href="<?= base_url('module-submissions.php') ?>" class="nav-link <?= (is_active('module-submissions.php', $path) || is_active('submission-details.php', $path)) ? 'active' : '' ?>">
+                <a href="<?= base_url('module-submissions.php') ?>" class="nav-link <?= (is_active('module-submissions.php', $path) || is_active('submission-details.php', $path)) ? 'active' : '' ?>" title="<?= $adminSubmissionsCount ?> submission(s)<?= $adminJdrApprovedCount > 0 ? ' (' . $adminJdrApprovedCount . ' approved by JDR)' : '' ?>">
                     <i class="bi bi-inbox-fill"></i>
                     <span class="sidebar-link-text">Form Submissions</span>
+                    <?php if ($adminSubmissionsCount > 0): ?>
+                        <span class="badge <?= $adminJdrApprovedCount > 0 ? 'bg-success text-white' : 'bg-primary text-white' ?> ms-auto fs-9"><?= $adminSubmissionsCount ?></span>
+                    <?php endif; ?>
                 </a>
             </li>
             <li class="nav-item">
-                <a href="<?= base_url('hod-reviews.php') ?>" class="nav-link <?= is_active('hod-reviews.php', $path) ?>">
+                <a href="<?= base_url('hod-reviews.php') ?>" class="nav-link <?= is_active('hod-reviews.php', $path) ?>" title="<?= $adminReviewQueueCount ?> pending review">
                     <i class="bi bi-clipboard2-check-fill"></i>
                     <span class="sidebar-link-text">Review Queue</span>
+                    <?php if ($adminReviewQueueCount > 0): ?>
+                        <span class="badge bg-warning text-dark ms-auto fs-9"><?= $adminReviewQueueCount ?></span>
+                    <?php endif; ?>
                 </a>
             </li>
         <?php elseif ($isJdr): ?>

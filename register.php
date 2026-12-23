@@ -232,7 +232,7 @@ $csrfToken = get_csrf_token();
                                         <option value="">-- Select Your Department --</option>
                                         <?php foreach ($activeDepts as $dept): ?>
                                             <option value="<?= (int)$dept['id'] ?>" <?= ((int)$formData['department_id'] === (int)$dept['id']) ? 'selected' : '' ?>>
-                                                <?= htmlspecialchars($dept['name']) ?> (<?= htmlspecialchars($dept['code']) ?>)
+                                                <?= htmlspecialchars($dept['name']) ?>
                                             </option>
                                         <?php endforeach; ?>
                                     </select>

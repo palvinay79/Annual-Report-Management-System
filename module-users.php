@@ -524,7 +524,6 @@ include __DIR__ . '/includes/header.php';
                                 </td>
                                 <td>
                                     <div class="fw-semibold text-dark small"><?= htmlspecialchars($u['dept_name']) ?></div>
-                                    <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($u['dept_code']) ?></span>
                                 </td>
                                 <td>
                                     <div><code><?= htmlspecialchars($u['email']) ?></code></div>
@@ -603,7 +602,6 @@ include __DIR__ . '/includes/header.php';
                                 <div class="flex-grow-1 min-w-0">
                                     <div class="fw-semibold text-dark small">
                                         <?= htmlspecialchars($ud['name']) ?>
-                                        <span class="badge bg-light text-secondary border font-monospace fs-9 ms-1"><?= htmlspecialchars($ud['code']) ?></span>
                                     </div>
                                     <?php if (!empty($ud['description'])): ?>
                                         <div class="text-muted fs-9"><?= htmlspecialchars($ud['description']) ?></div>

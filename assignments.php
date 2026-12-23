@@ -183,7 +183,7 @@ include __DIR__ . '/includes/header.php';
                             <select class="form-select" onchange="window.location.href='<?= base_url('assignments.php?department_id=') ?>' + this.value;">
                                 <?php foreach ($allDepartments as $d): ?>
                                     <option value="<?= (int)$d['id'] ?>" <?= ((int)$d['id'] === $selectedDeptId) ? 'selected' : '' ?>>
-                                        <?= htmlspecialchars($d['name']) ?> (<?= htmlspecialchars($d['code']) ?>)<?= ((int)$d['is_active'] !== 1) ? ' [Inactive]' : '' ?>
+                                        <?= htmlspecialchars($d['name']) ?><?= ((int)$d['is_active'] !== 1) ? ' [Inactive]' : '' ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
@@ -191,9 +191,8 @@ include __DIR__ . '/includes/header.php';
 
                         <?php if ($selectedDept): ?>
                             <div class="alert alert-light border small d-flex justify-content-between align-items-center mb-4 py-2 px-3">
-                                <div>
-                                    <span class="text-muted">Code:</span>
-                                    <strong class="text-dark font-monospace ms-1"><?= htmlspecialchars($selectedDept['code']) ?></strong>
+                                <div class="fw-semibold text-dark">
+                                    <i class="bi bi-building me-1 text-primary"></i><?= htmlspecialchars($selectedDept['name']) ?>
                                 </div>
                                 <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">
                                     <i class="bi bi-people me-1"></i><?= $selectedDeptUserCount ?> Registered User<?= $selectedDeptUserCount === 1 ? '' : 's' ?>
@@ -285,7 +284,6 @@ include __DIR__ . '/includes/header.php';
                                                     <span class="badge bg-secondary fs-9 ms-1">Inactive</span>
                                                 <?php endif; ?>
                                             </div>
-                                            <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($item['dept_code']) ?></span>
                                         </td>
                                         <td>
                                             <div class="d-flex align-items-center">
