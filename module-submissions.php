@@ -26,7 +26,13 @@ if (!in_array($viewMode, ['module', 'department', 'table'], true)) {
 $module       = null;
 
 if ($moduleId > 0) {
-    $stmtMod = $db->prepare("SELECT * FROM modules WHERE id = :id LIMIT 1");
+    $stmtMod = $db->prepare("
+        SELECT m.*, pm.name AS parent_module_name
+        FROM modules m
+        LEFT JOIN modules pm ON pm.id = m.parent_id
+        WHERE m.id = :id
+        LIMIT 1
+    ");
     $stmtMod->execute([':id' => $moduleId]);
     $module = $stmtMod->fetch();
     if (!$module) {
@@ -257,9 +263,11 @@ include __DIR__ . '/includes/header.php';
                 <a href="<?= base_url('modules.php') ?>" class="text-decoration-none text-secondary fs-8 fw-semibold">
                     &larr; Modules
                 </a>
-                <?php if ($module): ?>
+                <?php if ($module && !empty($module['parent_module_name'])): ?>
                     <span class="text-muted fs-8">/</span>
-                    <span class="badge bg-light text-secondary border font-monospace"><?= htmlspecialchars($module['code']) ?></span>
+                    <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">
+                        <i class="bi bi-layers me-1"></i><?= htmlspecialchars($module['parent_module_name']) ?>
+                    </span>
                 <?php endif; ?>
             </div>
             <h2 class="fw-bold text-dark mb-1 d-flex align-items-center">

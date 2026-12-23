@@ -538,6 +538,7 @@ function get_submission_bundle(PDO $db, int $submissionId): ?array {
                hod.full_name AS hod_reviewer_name, hod.email AS hod_reviewer_email,
                jdr.full_name AS jdr_reviewer_name, jdr.email AS jdr_reviewer_email,
                m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
+               pm.name AS parent_module_name,
                f.title AS form_title, f.description AS form_description, f.status AS form_status,
                ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current
         FROM form_submissions s
@@ -546,6 +547,7 @@ function get_submission_bundle(PDO $db, int $submissionId): ?array {
         LEFT JOIN users hod ON hod.id = s.hod_reviewed_by
         LEFT JOIN users jdr ON jdr.id = s.jdr_reviewed_by
         JOIN modules m ON s.module_id = m.id
+        LEFT JOIN modules pm ON pm.id = m.parent_id
         JOIN forms f ON s.form_id = f.id
         LEFT JOIN annual_years ay ON s.annual_year_id = ay.id
         WHERE s.id = :sid

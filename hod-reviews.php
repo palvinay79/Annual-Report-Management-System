@@ -180,6 +180,7 @@ if ($isGlobal || $hodDeptId > 0) {
                d.code AS department_code,
                m.name AS module_name,
                m.code AS module_code,
+               pm.name AS parent_module_name,
                ay.year_label AS annual_year_label,
                ay.is_current AS annual_year_is_current,
                hod.full_name AS hod_reviewer_name,
@@ -188,6 +189,7 @@ if ($isGlobal || $hodDeptId > 0) {
         JOIN users u ON u.id = s.user_id
         LEFT JOIN departments d ON d.id = u.department_id
         JOIN modules m ON m.id = s.module_id
+        LEFT JOIN modules pm ON pm.id = m.parent_id
         LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
         LEFT JOIN users hod ON hod.id = s.hod_reviewed_by
         LEFT JOIN users jdr ON jdr.id = s.jdr_reviewed_by
@@ -544,8 +546,10 @@ include __DIR__ . '/includes/header.php';
                                         </td>
                                     <?php endif; ?>
                                     <td>
+                                        <?php if (!empty($s['parent_module_name'])): ?>
+                                            <div class="text-primary fs-9 fw-semibold"><?= htmlspecialchars($s['parent_module_name']) ?></div>
+                                        <?php endif; ?>
                                         <div class="fw-semibold text-dark small"><?= htmlspecialchars($s['module_name']) ?></div>
-                                        <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($s['module_code']) ?></span>
                                     </td>
                                     <td>
                                         <span class="badge <?= $isCurYr ? 'bg-primary-subtle text-primary border border-primary border-opacity-25' : 'bg-secondary-subtle text-secondary border' ?>">

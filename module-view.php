@@ -25,8 +25,14 @@ if ((is_hod() || is_jdr()) && !$isPreview) {
     redirect('hod-reviews.php?module_id=' . $moduleId);
 }
 
-// Fetch Module
-$stmtMod = $db->prepare("SELECT * FROM modules WHERE id = :id LIMIT 1");
+// Fetch Module (with optional parent module name for sub-modules)
+$stmtMod = $db->prepare("
+    SELECT m.*, pm.name AS parent_module_name, pm.icon AS parent_module_icon
+    FROM modules m
+    LEFT JOIN modules pm ON pm.id = m.parent_id
+    WHERE m.id = :id
+    LIMIT 1
+");
 $stmtMod->execute([':id' => $moduleId]);
 $module = $stmtMod->fetch();
 if (!$module) {
@@ -184,18 +190,25 @@ include __DIR__ . '/includes/header.php';
     <!-- Top Bar -->
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-3 border-bottom">
         <div>
-            <div class="d-flex align-items-center gap-2 mb-1">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                 <a href="<?= base_url('dashboard.php') ?>" class="text-decoration-none text-secondary fs-8 fw-semibold">
                     &larr; Back to Dashboard
                 </a>
-                <span class="text-muted fs-8">/</span>
-                <span class="badge bg-light text-secondary border font-monospace">
-                    <?= htmlspecialchars($module['code']) ?>
-                </span>
+                <?php if (!empty($module['parent_module_name'])): ?>
+                    <span class="text-muted fs-8">/</span>
+                    <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">
+                        <i class="bi bi-layers me-1"></i><?= htmlspecialchars($module['parent_module_name']) ?>
+                    </span>
+                <?php endif; ?>
                 <?php if ($isPreview): ?>
                     <span class="badge bg-warning text-dark"><i class="bi bi-eye me-1"></i>Admin Preview Mode</span>
                 <?php endif; ?>
             </div>
+            <?php if (!empty($module['parent_module_name'])): ?>
+                <div class="text-primary fw-semibold small mb-1">
+                    <i class="bi bi-folder2-open me-1"></i><?= htmlspecialchars($module['parent_module_name']) ?>
+                </div>
+            <?php endif; ?>
             <h2 class="fw-bold text-dark mb-1 d-flex align-items-center">
                 <i class="bi <?= htmlspecialchars($module['icon'] ?: 'bi-box-seam') ?> text-primary me-2"></i>
                 <?= htmlspecialchars($module['name']) ?>

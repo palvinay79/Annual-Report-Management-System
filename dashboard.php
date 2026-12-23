@@ -99,11 +99,13 @@ if ($isAdmin) {
                u.full_name AS user_name, u.email AS user_email, u.department_id AS user_dept_id,
                d.name AS dept_name, d.code AS dept_code,
                m.name AS module_name, m.code AS module_code,
+               pm.name AS parent_module_name,
                ay.year_label AS annual_year_label
         FROM form_submissions s
         JOIN users u ON u.id = s.user_id
         LEFT JOIN departments d ON d.id = u.department_id
         JOIN modules m ON m.id = s.module_id
+        LEFT JOIN modules pm ON pm.id = m.parent_id
         LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
         WHERE s.annual_year_id = :yid
           AND s.status IN ('forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved')
@@ -163,10 +165,12 @@ if ($isAdmin) {
             SELECT s.*,
                    u.full_name AS user_name, u.email AS user_email,
                    m.name AS module_name, m.code AS module_code,
+                   pm.name AS parent_module_name,
                    ay.year_label AS annual_year_label
             FROM form_submissions s
             JOIN users u ON u.id = s.user_id
             JOIN modules m ON m.id = s.module_id
+            LEFT JOIN modules pm ON pm.id = m.parent_id
             LEFT JOIN annual_years ay ON ay.id = s.annual_year_id
             WHERE u.department_id = :did AND s.annual_year_id = :yid
             ORDER BY
@@ -187,13 +191,15 @@ if ($isAdmin) {
 
         $stmtDMods = $db->prepare("
             SELECT m.*,
+                   pm.name AS parent_module_name,
                    f.status AS form_status,
                    (SELECT COUNT(*) FROM form_submissions fs JOIN users u2 ON u2.id = fs.user_id WHERE fs.module_id = m.id AND u2.department_id = :did2 AND fs.annual_year_id = :yid2) AS dept_sub_count
             FROM department_module_assignments dma
             JOIN modules m ON m.id = dma.module_id AND m.is_active = 1
+            LEFT JOIN modules pm ON pm.id = m.parent_id
             LEFT JOIN forms f ON f.module_id = m.id
             WHERE dma.department_id = :did
-            ORDER BY m.name ASC
+            ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
         ");
         $stmtDMods->execute([':did' => $hodDeptId, ':did2' => $hodDeptId, ':yid2' => $currentYearId]);
         $hodDeptModules = $stmtDMods->fetchAll();
@@ -262,13 +268,13 @@ if ($isAdmin) {
                s.status,
                s.submitted_at,
                s.updated_at,
-               m.name AS module_name,
-               m.code AS module_code,
-               m.icon AS module_icon,
+               m.name AS module_name, m.icon AS module_icon,
+               pm.name AS parent_module_name,
                ay.year_label AS annual_year_label
         FROM form_submissions s
         JOIN annual_years ay ON ay.id = s.annual_year_id
         JOIN modules m ON m.id = s.module_id
+        LEFT JOIN modules pm ON pm.id = m.parent_id
         WHERE s.user_id = :uid AND ay.is_current = 0
         ORDER BY ay.year_label DESC, m.name ASC
     ");
@@ -766,6 +772,9 @@ include __DIR__ . '/includes/header.php';
                                         <div class="text-muted fs-9"><?= htmlspecialchars($jq['user_email']) ?></div>
                                     </td>
                                     <td>
+                                        <?php if (!empty($jq['parent_module_name'])): ?>
+                                            <div class="text-primary fs-9 fw-semibold"><?= htmlspecialchars($jq['parent_module_name']) ?></div>
+                                        <?php endif; ?>
                                         <div class="fw-semibold text-dark small"><?= htmlspecialchars($jq['module_name']) ?></div>
                                     </td>
                                     <td>
@@ -933,6 +942,9 @@ include __DIR__ . '/includes/header.php';
                                                 <div class="text-muted fs-9"><?= htmlspecialchars($hq['user_email']) ?></div>
                                             </td>
                                             <td>
+                                                <?php if (!empty($hq['parent_module_name'])): ?>
+                                                    <div class="text-primary fs-9 fw-semibold"><?= htmlspecialchars($hq['parent_module_name']) ?></div>
+                                                <?php endif; ?>
                                                 <div class="fw-semibold text-dark small"><?= htmlspecialchars($hq['module_name']) ?></div>
                                             </td>
                                             <td>
@@ -973,8 +985,10 @@ include __DIR__ . '/includes/header.php';
                             <?php foreach ($hodDeptModules as $dm): ?>
                                 <a href="<?= base_url('hod-reviews.php?module_id=' . (int)$dm['id']) ?>" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-3">
                                     <div>
+                                        <?php if (!empty($dm['parent_module_name'])): ?>
+                                            <div class="text-primary fs-9 fw-semibold"><?= htmlspecialchars($dm['parent_module_name']) ?></div>
+                                        <?php endif; ?>
                                         <div class="fw-semibold text-dark small"><?= htmlspecialchars($dm['name']) ?></div>
-                                        <div class="text-muted fs-9 font-monospace"><?= htmlspecialchars($dm['code']) ?></div>
                                     </div>
                                     <span class="badge bg-light text-dark border"><?= (int)$dm['dept_sub_count'] ?> report(s)</span>
                                 </a>
@@ -1127,11 +1141,15 @@ include __DIR__ . '/includes/header.php';
                     <div class="col-md-6 col-xl-4">
                         <div class="card card-hover border-0 h-100">
                             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                                <div class="d-flex align-items-center">
-                                    <span class="rounded bg-primary bg-opacity-10 text-primary p-2 me-2 fs-5">
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="rounded bg-primary bg-opacity-10 text-primary p-2 fs-5 lh-1">
                                         <i class="bi <?= htmlspecialchars($mod['icon'] ?: 'bi-box-seam') ?>"></i>
                                     </span>
-                                    <span class="badge bg-light text-dark border font-monospace"><?= htmlspecialchars($mod['code']) ?></span>
+                                    <?php if (!empty($mod['parent_module_name'])): ?>
+                                        <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 fs-9">
+                                            <i class="bi bi-layers me-1"></i><?= htmlspecialchars($mod['parent_module_name']) ?>
+                                        </span>
+                                    <?php endif; ?>
                                 </div>
                                 <span class="badge <?= $stMeta['badge'] ?>">
                                     <i class="bi <?= $stMeta['icon'] ?> me-1"></i><?= $stMeta['label'] ?>
@@ -1237,11 +1255,13 @@ include __DIR__ . '/includes/header.php';
                                         </span>
                                     </td>
                                     <td>
+                                        <?php if (!empty($pr['parent_module_name'])): ?>
+                                            <div class="text-primary fs-9 fw-semibold"><?= htmlspecialchars($pr['parent_module_name']) ?></div>
+                                        <?php endif; ?>
                                         <div class="fw-bold text-dark">
                                             <i class="bi <?= htmlspecialchars($pr['module_icon'] ?: 'bi-box-seam') ?> text-primary me-1"></i>
                                             <?= htmlspecialchars($pr['module_name']) ?>
                                         </div>
-                                        <span class="badge bg-light text-secondary border font-monospace fs-9"><?= htmlspecialchars($pr['module_code']) ?></span>
                                     </td>
                                     <td>
                                         <span class="badge <?= $prMeta['badge'] ?>">

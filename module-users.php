@@ -20,8 +20,9 @@ if ($moduleId <= 0) {
 
 // Fetch module details
 $stmtMod = $db->prepare("
-    SELECT m.*, f.id AS form_id, f.status AS form_status
+    SELECT m.*, pm.name AS parent_module_name, f.id AS form_id, f.status AS form_status
     FROM modules m
+    LEFT JOIN modules pm ON pm.id = m.parent_id
     LEFT JOIN forms f ON f.module_id = m.id
     WHERE m.id = :id
     LIMIT 1
@@ -227,10 +228,12 @@ include __DIR__ . '/includes/header.php';
                 <a href="<?= base_url('modules.php') ?>" class="text-decoration-none text-secondary fs-8 fw-semibold">
                     &larr; Back to Modules
                 </a>
-                <span class="text-muted fs-8">/</span>
-                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 font-monospace">
-                    <?= htmlspecialchars($module['code']) ?>
-                </span>
+                <?php if (!empty($module['parent_module_name'])): ?>
+                    <span class="text-muted fs-8">/</span>
+                    <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">
+                        <i class="bi bi-layers me-1"></i><?= htmlspecialchars($module['parent_module_name']) ?>
+                    </span>
+                <?php endif; ?>
                 <?php if (($module['form_status'] ?? '') === 'published'): ?>
                     <span class="badge bg-success-subtle text-success border border-success border-opacity-25">
                         <i class="bi bi-broadcast me-1"></i>Form Published
@@ -388,7 +391,7 @@ include __DIR__ . '/includes/header.php';
                     <select class="form-select form-select-sm" name="module_id" onchange="this.form.submit()">
                         <?php foreach ($allModules as $am): ?>
                             <option value="<?= (int)$am['id'] ?>" <?= $moduleId === (int)$am['id'] ? 'selected' : '' ?>>
-                                <?= htmlspecialchars($am['name']) ?> (<?= htmlspecialchars($am['code']) ?>)
+                                <?= htmlspecialchars($am['name']) ?>
                             </option>
                         <?php endforeach; ?>
                     </select>

@@ -238,7 +238,10 @@ include __DIR__ . '/includes/header.php';
                 Submission <?= $subCode ?> &ndash; <?= htmlspecialchars($sub['user_name']) ?>
             </h2>
             <p class="text-muted mb-0">
-                <?= htmlspecialchars($sub['module_name']) ?> (<code><?= htmlspecialchars($sub['module_code']) ?></code>)
+                <?php if (!empty($sub['parent_module_name'])): ?>
+                    <span class="text-primary fw-semibold"><?= htmlspecialchars($sub['parent_module_name']) ?></span> &rsaquo;
+                <?php endif; ?>
+                <?= htmlspecialchars($sub['module_name']) ?>
                 <?php if (!empty($sub['user_department_name'])): ?>
                     &bull; <span class="text-dark fw-semibold"><?= htmlspecialchars($sub['user_department_name']) ?></span>
                 <?php endif; ?>

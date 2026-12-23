@@ -85,14 +85,18 @@ class DocxGenerator {
             . '<w:t>' . $this->x(strtoupper($this->portalName)) . '</w:t></w:r></w:p>';
 
         // 2. Module Name Heading
+        $modDisplay = !empty($sub['parent_module_name'])
+            ? ($sub['parent_module_name'] . ' › ' . $sub['module_name'])
+            : $sub['module_name'];
+
         $xml .= '<w:p><w:pPr><w:spacing w:before="0" w:after="80"/><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="6" w:color="1E3A8A"/></w:pBdr></w:pPr>'
             . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="34"/></w:rPr>'
-            . '<w:t>' . $this->x($sub['module_name']) . '</w:t></w:r></w:p>';
+            . '<w:t>' . $this->x($modDisplay) . '</w:t></w:r></w:p>';
 
-        // 3. Form Title & Code Subtitle
+        // 3. Form Title Subtitle
         $xml .= '<w:p><w:pPr><w:spacing w:before="60" w:after="200"/></w:pPr>'
             . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="475569"/><w:sz w:val="21"/></w:rPr>'
-            . '<w:t>' . $this->x($sub['form_title'] . ' (' . $sub['module_code'] . ')') . '</w:t></w:r></w:p>';
+            . '<w:t>' . $this->x($sub['form_title']) . '</w:t></w:r></w:p>';
 
         // 4. Submission Metadata Summary Table
         $annualYearLabel = !empty($sub['annual_year_label']) ? (string)$sub['annual_year_label'] : '—';
@@ -106,7 +110,7 @@ class DocxGenerator {
             ['Submission ID', $subCode, 'Calendar Report Year', $annualYearLabel],
             ['Workflow Status', $statusMeta['label'], 'Department', $deptLabel],
             ['Nodal Officer', $sub['user_name'] . (!empty($sub['user_designation']) ? ' — ' . $sub['user_designation'] : ''), 'Email', $sub['user_email']],
-            ['Module Name', $sub['module_name'] . ' (' . $sub['module_code'] . ')', 'Submission Date', $subDate],
+            ['Module Name', $modDisplay, 'Submission Date', $subDate],
             ['HOD Reviewer', $hodReviewer, 'Last Updated', $updatedDate],
             ['HOD Remarks', $hodRemarks, 'Portal', $this->portalName],
         ];

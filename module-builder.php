@@ -17,8 +17,14 @@ if (!$moduleId) {
     redirect('modules.php?error=Invalid+module+selected');
 }
 
-// Fetch Module details
-$stmtMod = $db->prepare("SELECT * FROM modules WHERE id = :id LIMIT 1");
+// Fetch Module details (with optional parent module name)
+$stmtMod = $db->prepare("
+    SELECT m.*, pm.name AS parent_module_name
+    FROM modules m
+    LEFT JOIN modules pm ON pm.id = m.parent_id
+    WHERE m.id = :id
+    LIMIT 1
+");
 $stmtMod->execute([':id' => $moduleId]);
 $module = $stmtMod->fetch();
 if (!$module) {
@@ -239,14 +245,16 @@ include __DIR__ . '/includes/header.php';
     <!-- Top Header & Breadcrumb -->
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4 pb-3 border-bottom">
         <div>
-            <div class="d-flex align-items-center gap-2 mb-1">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                 <a href="<?= base_url('modules.php') ?>" class="text-decoration-none text-secondary fs-8 fw-semibold">
                     &larr; Back to Modules
                 </a>
-                <span class="text-muted fs-8">/</span>
-                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 font-monospace">
-                    <?= htmlspecialchars($module['code']) ?>
-                </span>
+                <?php if (!empty($module['parent_module_name'])): ?>
+                    <span class="text-muted fs-8">/</span>
+                    <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25">
+                        <i class="bi bi-layers me-1"></i><?= htmlspecialchars($module['parent_module_name']) ?>
+                    </span>
+                <?php endif; ?>
                 <?php if ($form['status'] === 'published'): ?>
                     <span class="badge bg-success"><i class="bi bi-broadcast me-1"></i>Published</span>
                 <?php else: ?>
