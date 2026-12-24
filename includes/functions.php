@@ -56,6 +56,7 @@ function get_user_assigned_modules(int $userId): array {
         SELECT m.*,
                pm.name AS parent_module_name,
                pm.icon AS parent_module_icon,
+               pm.display_order AS parent_display_order,
                dma.assigned_at,
                d.name AS department_name,
                f.id AS form_id, f.status AS form_status, f.title AS form_title
@@ -66,14 +67,18 @@ function get_user_assigned_modules(int $userId): array {
         LEFT JOIN modules pm ON pm.id = m.parent_id
         LEFT JOIN forms f ON f.module_id = m.id
         WHERE u.id = :uid
-        ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
+        ORDER BY COALESCE(pm.display_order, m.display_order, 0) ASC,
+                 COALESCE(pm.name, m.name) ASC,
+                 CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC,
+                 COALESCE(m.display_order, 0) ASC,
+                 m.name ASC
     ");
     $stmt->execute([':uid' => $userId]);
     return $stmt->fetchAll();
 }
 
 /**
- * Returns all modules annotated with parent_module_name, ordered by parent then child name.
+ * Returns all modules annotated with parent_module_name, ordered by serial display_order then parent/child name.
  */
 function get_modules_with_parent(bool $activeOnly = false): array {
     $db = getDb();
@@ -83,11 +88,16 @@ function get_modules_with_parent(bool $activeOnly = false): array {
         SELECT m.*,
                pm.name AS parent_module_name,
                pm.code AS parent_module_code,
-               pm.icon AS parent_module_icon
+               pm.icon AS parent_module_icon,
+               pm.display_order AS parent_display_order
         FROM modules m
         LEFT JOIN modules pm ON pm.id = m.parent_id
         {$whereSql}
-        ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
+        ORDER BY COALESCE(pm.display_order, m.display_order, 0) ASC,
+                 COALESCE(pm.name, m.name) ASC,
+                 CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC,
+                 COALESCE(m.display_order, 0) ASC,
+                 m.name ASC
     ")->fetchAll();
 }
 

@@ -75,13 +75,15 @@ CREATE TABLE users (
 CREATE TABLE modules (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     parent_id INT UNSIGNED NULL DEFAULT NULL,
+    display_order INT NOT NULL DEFAULT 0,
     code VARCHAR(50) NOT NULL UNIQUE,
     name VARCHAR(150) NOT NULL,
     description TEXT NULL,
     icon VARCHAR(50) DEFAULT 'bi-box-seam',
     is_active TINYINT(1) DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_modules_parent (parent_id)
+    INDEX idx_modules_parent (parent_id),
+    INDEX idx_modules_order (display_order)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 5. Department Module Assignments (Modules are assigned to Departments)

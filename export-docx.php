@@ -15,6 +15,211 @@ $submissionId  = !empty($_REQUEST['submission_id']) ? (int)$_REQUEST['submission
 $moduleId      = !empty($_REQUEST['module_id']) ? (int)$_REQUEST['module_id'] : 0;
 $submissionIds = $_REQUEST['submission_ids'] ?? [];
 $exportAll     = !empty($_REQUEST['export_all']);
+$mode          = trim((string)($_REQUEST['mode'] ?? ''));
+
+/**
+ * Helper: fetch submission bundles for a single module ID ordered by department name.
+ */
+$fetchModuleBundles = static function (PDO $db, int $mid, int $yearFilter, string $scope, int $deptFilter = 0): array {
+    $where = ['s.module_id = :mid'];
+    $params = [':mid' => $mid];
+
+    if ($yearFilter > 0) {
+        $where[] = 's.annual_year_id = :yid';
+        $params[':yid'] = $yearFilter;
+    }
+    if ($deptFilter > 0) {
+        $where[] = 'u.department_id = :did';
+        $params[':did'] = $deptFilter;
+    }
+    if ($scope === 'approved') {
+        $where[] = "s.status = 'jdr_approved'";
+    } else {
+        $where[] = "s.status != 'draft'";
+    }
+
+    $stmt = $db->prepare("
+        SELECT s.id
+        FROM form_submissions s
+        JOIN users u ON s.user_id = u.id
+        LEFT JOIN departments d ON d.id = u.department_id
+        WHERE " . implode(' AND ', $where) . "
+        ORDER BY COALESCE(d.name, '') ASC, s.id ASC
+    ");
+    $stmt->execute($params);
+    $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+    $out = [];
+    foreach ($ids as $sid) {
+        $bundle = get_submission_bundle($db, (int)$sid);
+        if ($bundle) {
+            $out[] = $bundle;
+        }
+    }
+    return $out;
+};
+
+if ($mode === 'annual_report' || $mode === 'report') {
+    require_admin();
+
+    $yearFilter = isset($_REQUEST['year_id']) ? (int)$_REQUEST['year_id'] : 0;
+    $deptFilter = !empty($_REQUEST['department_id']) ? (int)$_REQUEST['department_id'] : 0;
+    $scope      = (($_REQUEST['scope'] ?? 'approved') === 'submitted') ? 'submitted' : 'approved';
+
+    $yearLabel = '';
+    if ($yearFilter > 0) {
+        $stmtYr = $db->prepare("SELECT year_label FROM annual_years WHERE id = :id LIMIT 1");
+        $stmtYr->execute([':id' => $yearFilter]);
+        $yrVal = $stmtYr->fetchColumn();
+        if ($yrVal !== false) {
+            $yearLabel = (string)$yrVal;
+        }
+    }
+
+    $sections = [];
+    $singleModuleTitle = null;
+
+    if ($mode === 'annual_report') {
+        $topMods = $db->query("
+            SELECT id, name, parent_id, display_order
+            FROM modules
+            WHERE parent_id IS NULL
+            ORDER BY COALESCE(display_order, 0) ASC, name ASC, id ASC
+        ")->fetchAll();
+
+        $childStmt = $db->prepare("
+            SELECT id, name, parent_id, display_order
+            FROM modules
+            WHERE parent_id = :pid
+            ORDER BY COALESCE(display_order, 0) ASC, name ASC, id ASC
+        ");
+
+        $topSerial = 1;
+        foreach ($topMods as $tm) {
+            $tmBundles = $fetchModuleBundles($db, (int)$tm['id'], $yearFilter, $scope, $deptFilter);
+            $childStmt->execute([':pid' => (int)$tm['id']]);
+            $childMods = $childStmt->fetchAll();
+
+            $subSections = [];
+            $subSerial = 1;
+            foreach ($childMods as $cm) {
+                $cmBundles = $fetchModuleBundles($db, (int)$cm['id'], $yearFilter, $scope, $deptFilter);
+                if (!empty($cmBundles)) {
+                    $subSections[] = [
+                        'serial'  => $topSerial . '.' . $subSerial,
+                        'name'    => (string)$cm['name'],
+                        'bundles' => $cmBundles,
+                    ];
+                    $subSerial++;
+                }
+            }
+
+            if (!empty($tmBundles) || !empty($subSections)) {
+                $sections[] = [
+                    'serial'      => (string)$topSerial,
+                    'name'        => (string)$tm['name'],
+                    'bundles'     => $tmBundles,
+                    'sub_modules' => $subSections,
+                ];
+                $topSerial++;
+            }
+        }
+
+        if (empty($sections)) {
+            $backUrl = (strpos($_SERVER['HTTP_REFERER'] ?? '', 'modules.php') !== false) ? 'modules.php' : 'module-submissions.php';
+            $msg = ($scope === 'approved')
+                ? 'No JDR-approved submissions found for this reporting year. Try selecting "All Submitted & Approved".'
+                : 'No submitted reports found for this reporting year.';
+            redirect($backUrl . '?error=' . urlencode($msg));
+        }
+
+        $safeYr = $yearLabel !== '' ? ('_' . preg_replace('/[^a-zA-Z0-9_-]+/', '_', $yearLabel)) : '';
+        $filename = 'Annual_Report' . $safeYr . '.docx';
+    } else {
+        if ($moduleId <= 0) {
+            http_response_code(400);
+            exit('Invalid module selected.');
+        }
+
+        $stmtMod = $db->prepare("SELECT id, name, parent_id, display_order FROM modules WHERE id = :id LIMIT 1");
+        $stmtMod->execute([':id' => $moduleId]);
+        $targetMod = $stmtMod->fetch();
+        if (!$targetMod) {
+            redirect('modules.php?error=' . urlencode('Module not found.'));
+        }
+
+        $singleModuleTitle = (string)$targetMod['name'];
+        $modBundles = $fetchModuleBundles($db, (int)$targetMod['id'], $yearFilter, $scope, $deptFilter);
+
+        $subSections = [];
+        if (empty($targetMod['parent_id'])) {
+            $childStmt = $db->prepare("
+                SELECT id, name
+                FROM modules
+                WHERE parent_id = :pid
+                ORDER BY COALESCE(display_order, 0) ASC, name ASC, id ASC
+            ");
+            $childStmt->execute([':pid' => (int)$targetMod['id']]);
+            $childMods = $childStmt->fetchAll();
+            $subSerial = 1;
+            foreach ($childMods as $cm) {
+                $cmBundles = $fetchModuleBundles($db, (int)$cm['id'], $yearFilter, $scope, $deptFilter);
+                if (!empty($cmBundles)) {
+                    $subSections[] = [
+                        'serial'  => (string)$subSerial,
+                        'name'    => (string)$cm['name'],
+                        'bundles' => $cmBundles,
+                    ];
+                    $subSerial++;
+                }
+            }
+        }
+
+        if (empty($modBundles) && empty($subSections)) {
+            $backUrl = (strpos($_SERVER['HTTP_REFERER'] ?? '', 'modules.php') !== false)
+                ? 'modules.php'
+                : ('module-submissions.php?module_id=' . $moduleId);
+            $sep = strpos($backUrl, '?') !== false ? '&' : '?';
+            $msg = ($scope === 'approved')
+                ? 'No JDR-approved submissions found for "' . $targetMod['name'] . '". Try "All Submitted & Approved".'
+                : 'No submitted reports found for "' . $targetMod['name'] . '".';
+            redirect($backUrl . $sep . 'error=' . urlencode($msg));
+        }
+
+        $sections[] = [
+            'serial'      => '1',
+            'name'        => (string)$targetMod['name'],
+            'bundles'     => $modBundles,
+            'sub_modules' => $subSections,
+        ];
+
+        $safeName = trim(preg_replace('/[^a-zA-Z0-9_-]+/', '_', $targetMod['name']), '_') ?: 'Module_Report';
+        $safeYr = $yearLabel !== '' ? ('_' . preg_replace('/[^a-zA-Z0-9_-]+/', '_', $yearLabel)) : '';
+        $filename = $safeName . $safeYr . '.docx';
+    }
+
+    try {
+        $generator = new DocxGenerator(APP_NAME);
+        $docxBinary = $generator->generateAnnualReport($sections, $yearLabel, $singleModuleTitle);
+
+        if (ob_get_length()) {
+            ob_end_clean();
+        }
+
+        header('Content-Description: File Transfer');
+        header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Content-Length: ' . strlen($docxBinary));
+        header('Cache-Control: private, must-revalidate');
+        header('Pragma: public');
+
+        echo $docxBinary;
+        exit;
+    } catch (Throwable $e) {
+        http_response_code(500);
+        exit('Failed to generate DOCX report: ' . htmlspecialchars($e->getMessage()));
+    }
+}
 
 $bundles = [];
 $docTitle = 'Submissions';

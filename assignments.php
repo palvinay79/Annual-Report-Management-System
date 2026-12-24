@@ -207,7 +207,12 @@ $stmtList = $db->prepare("
     JOIN modules m ON a.module_id = m.id
     LEFT JOIN modules pm ON pm.id = m.parent_id
     {$whereSql}
-    ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC, d.name ASC
+    ORDER BY COALESCE(pm.display_order, m.display_order, 0) ASC,
+             COALESCE(pm.name, m.name) ASC,
+             CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC,
+             COALESCE(m.display_order, 0) ASC,
+             m.name ASC,
+             d.name ASC
 ");
 $stmtList->execute($assignParams);
 $assignmentsList = $stmtList->fetchAll();

@@ -653,6 +653,29 @@ h1, h2, h3, h4, h5, h6, .navbar-brand {
     line-height: 1;
 }
 
+.module-drag-handle,
+.submodule-drag-handle {
+    cursor: grab;
+    transition: color 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+}
+
+.module-drag-handle:hover,
+.submodule-drag-handle:hover {
+    color: var(--arms-primary) !important;
+}
+
+.module-drag-handle:active,
+.submodule-drag-handle:active {
+    cursor: grabbing;
+}
+
+.module-drag-ghost {
+    opacity: 0.55;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.45) !important;
+}
+
 @media print {
     .no-print {
         display: none !important;

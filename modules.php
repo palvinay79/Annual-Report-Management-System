@@ -85,16 +85,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $code = ($rawCode !== '') ? preg_replace('/[^A-Z0-9_]+/', '_', $rawCode) : generate_unique_module_code($db, $name);
 
         try {
+            if ($parentId !== null) {
+                $stmtMaxOrd = $db->prepare("SELECT COALESCE(MAX(display_order), 0) FROM modules WHERE parent_id = :pid");
+                $stmtMaxOrd->execute([':pid' => $parentId]);
+                $nextOrder = ((int)$stmtMaxOrd->fetchColumn()) + 1;
+            } else {
+                $nextOrder = ((int)$db->query("SELECT COALESCE(MAX(display_order), 0) FROM modules WHERE parent_id IS NULL")->fetchColumn()) + 1;
+            }
+
             $stmt = $db->prepare("
-                INSERT INTO modules (parent_id, code, name, description, icon, is_active)
-                VALUES (:parent_id, :code, :name, :desc, :icon, 1)
+                INSERT INTO modules (parent_id, display_order, code, name, description, icon, is_active)
+                VALUES (:parent_id, :display_order, :code, :name, :desc, :icon, 1)
             ");
             $stmt->execute([
-                ':parent_id' => $parentId,
-                ':code'      => $code,
-                ':name'      => $name,
-                ':desc'      => $description,
-                ':icon'      => $icon,
+                ':parent_id'     => $parentId,
+                ':display_order' => $nextOrder,
+                ':code'          => $code,
+                ':name'          => $name,
+                ':desc'          => $description,
+                ':icon'          => $icon,
             ]);
             $newModId = (int)$db->lastInsertId();
             get_or_create_module_form($db, $newModId, (int)$user['id']);
@@ -173,8 +182,10 @@ $allModules = $db->query("
            (SELECT COUNT(*) FROM form_submissions fs WHERE fs.module_id = m.id) AS submission_count
     FROM modules m
     LEFT JOIN forms f ON f.module_id = m.id
-    ORDER BY m.name ASC
+    ORDER BY COALESCE(m.display_order, 0) ASC, m.name ASC, m.id ASC
 ")->fetchAll();
+$exportYears = get_all_annual_years(false);
+$currentExportYear = get_current_annual_year();
 
 // Organize into parent modules and their sub-modules
 $topLevelModules = [];
@@ -196,9 +207,12 @@ include __DIR__ . '/includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-2 border-bottom gap-2">
         <div>
             <h2 class="fw-bold mb-1">Modules &amp; Sub-Modules</h2>
-            <p class="text-muted mb-0">Organize main modules and sub-modules (e.g., 11 sub-modules under Research Achievements), build their forms, and divide them across departments.</p>
+            <p class="text-muted mb-0">Drag modules or sub-modules using the grip handle to set their serial order for the portal and exported Annual Report.</p>
         </div>
-        <div class="d-flex flex-wrap gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span id="module-reorder-status" class="badge bg-light text-muted border fw-normal py-2 px-2">
+                <i class="bi bi-grip-vertical me-1"></i>Drag to Reorder
+            </span>
             <?php if ($hasAnySubModules): ?>
                 <div class="btn-group shadow-sm" role="group" aria-label="Sub-modules visibility">
                     <button type="button" class="btn btn-outline-secondary" id="btnExpandAllSubmods" title="Open all sub-modules">
@@ -209,6 +223,9 @@ include __DIR__ . '/includes/header.php';
                     </button>
                 </div>
             <?php endif; ?>
+            <button type="button" class="btn btn-success shadow-sm" data-bs-toggle="modal" data-bs-target="#exportReportModal" data-export-module-id="0" data-export-module-name="Full Annual Report">
+                <i class="bi bi-file-earmark-word-fill me-1"></i> Export Annual Report
+            </button>
             <a href="<?= base_url('assignments.php?mode=module') ?>" class="btn btn-outline-primary shadow-sm">
                 <i class="bi bi-diagram-3-fill me-1"></i> Assign to Departments
             </a>
@@ -235,7 +252,8 @@ include __DIR__ . '/includes/header.php';
         </div>
     <?php endif; ?>
 
-    <div class="d-flex flex-column gap-4">
+    <div class="d-flex flex-column gap-4" id="sortable-parent-modules">
+        <?php $parentSerial = 1; ?>
         <?php foreach ($topLevelModules as $mod): ?>
             <?php
                 $formStatus = $mod['form_status'] ?? 'draft';
@@ -243,14 +261,19 @@ include __DIR__ . '/includes/header.php';
                 $subMods = $childrenByParent[(int)$mod['id']] ?? [];
                 $subCount = count($subMods);
                 $totalSubSubmissions = array_sum(array_map(static fn($sm) => (int)$sm['submission_count'], $subMods));
+                $thisParentSerial = $parentSerial++;
             ?>
-            <div class="card border-0 shadow-sm rounded-3 overflow-hidden">
+            <div class="card border-0 shadow-sm rounded-3 overflow-hidden parent-module-card" data-module-id="<?= (int)$mod['id'] ?>">
                 <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-                    <div class="d-flex align-items-center gap-3">
-                        <span class="rounded bg-primary bg-opacity-10 text-primary p-2 fs-5 lh-1">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="module-drag-handle text-muted px-1" title="Drag to reorder module" aria-label="Drag to reorder module">
+                            <i class="bi bi-grip-vertical fs-5"></i>
+                        </span>
+                        <span class="badge bg-dark text-white rounded-pill parent-serial-badge" style="min-width: 28px;"><?= $thisParentSerial ?></span>
+                        <span class="rounded bg-primary bg-opacity-10 text-primary p-2 fs-5 lh-1 ms-1">
                             <i class="bi <?= htmlspecialchars($mod['icon'] ?: 'bi-box-seam') ?>"></i>
                         </span>
-                        <div>
+                        <div class="ms-1">
                             <div class="d-flex flex-wrap align-items-center gap-2">
                                 <h5 class="fw-bold text-dark mb-0"><?= htmlspecialchars($mod['name']) ?></h5>
                                 <?php if ($subCount > 0): ?>
@@ -350,7 +373,17 @@ include __DIR__ . '/includes/header.php';
                             <a href="<?= base_url('module-submissions.php?module_id=' . $mod['id']) ?>" class="btn btn-outline-dark btn-sm fw-semibold">
                                 <i class="bi bi-inbox-fill me-1"></i>View Submissions
                             </a>
-                            <a href="<?= base_url('module-view.php?module_id=' . $mod['id'] . '&preview=1') ?>" target="_blank" class="btn btn-outline-secondary btn-sm" title="Preview Form">
+                            <button type="button"
+                                    class="btn btn-outline-success btn-sm btn-icon-sm btn-open-export-modal"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#exportReportModal"
+                                    data-export-module-id="<?= (int)$mod['id'] ?>"
+                                    data-export-module-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
+                                    title="Export Clean Module Report (DOCX)"
+                                    aria-label="Export Clean Module Report (DOCX)">
+                                <i class="bi bi-file-earmark-word-fill"></i>
+                            </button>
+                            <a href="<?= base_url('module-view.php?module_id=' . $mod['id'] . '&preview=1') ?>" target="_blank" class="btn btn-outline-secondary btn-sm btn-icon-sm" data-bs-toggle="tooltip" data-bs-placement="top" title="Preview Form" aria-label="Preview Form">
                                 <i class="bi bi-eye"></i>
                             </a>
                         </div>
@@ -371,16 +404,21 @@ include __DIR__ . '/includes/header.php';
                                     <th class="text-end pe-4">Actions</th>
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody class="sortable-submodules" data-parent-id="<?= (int)$mod['id'] ?>">
+                                <?php $subSerial = 1; ?>
                                 <?php foreach ($subMods as $sm): ?>
                                     <?php
                                         $smStatus = $sm['form_status'] ?? 'draft';
                                         $smHasForm = !empty($sm['form_id']);
+                                        $thisSubSerial = $subSerial++;
                                     ?>
-                                    <tr>
-                                        <td class="ps-4">
+                                    <tr class="submodule-row" data-module-id="<?= (int)$sm['id'] ?>">
+                                        <td class="ps-3">
                                             <div class="d-flex align-items-center gap-2">
-                                                <i class="bi bi-arrow-return-right text-muted"></i>
+                                                <span class="submodule-drag-handle text-muted px-1" title="Drag to reorder sub-module" aria-label="Drag to reorder sub-module">
+                                                    <i class="bi bi-grip-vertical"></i>
+                                                </span>
+                                                <span class="badge bg-light text-secondary border sub-serial-badge fs-9" style="min-width: 34px;"><?= $thisParentSerial ?>.<?= $thisSubSerial ?></span>
                                                 <span class="rounded bg-primary bg-opacity-10 text-primary p-1 px-2">
                                                     <i class="bi <?= htmlspecialchars($sm['icon'] ?: 'bi-file-earmark-text') ?>"></i>
                                                 </span>
@@ -420,9 +458,19 @@ include __DIR__ . '/includes/header.php';
                                                 <a href="<?= base_url('assignments.php?mode=module&module_id=' . $sm['id']) ?>" class="btn btn-sm btn-outline-dark" title="Assign Departments">
                                                     <i class="bi bi-buildings me-1"></i>Depts
                                                 </a>
-                                                <a href="<?= base_url('module-submissions.php?module_id=' . $sm['id']) ?>" class="btn btn-sm btn-outline-success" title="View Submissions">
+                                                <a href="<?= base_url('module-submissions.php?module_id=' . $sm['id']) ?>" class="btn btn-sm btn-outline-success btn-icon-sm" data-bs-toggle="tooltip" data-bs-placement="top" title="View Submissions" aria-label="View Submissions">
                                                     <i class="bi bi-inbox-fill"></i>
                                                 </a>
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-success btn-icon-sm btn-open-export-modal"
+                                                        data-bs-toggle="modal"
+                                                        data-bs-target="#exportReportModal"
+                                                        data-export-module-id="<?= (int)$sm['id'] ?>"
+                                                        data-export-module-name="<?= htmlspecialchars($sm['name'], ENT_QUOTES) ?>"
+                                                        title="Export Clean Sub-Module Report (DOCX)"
+                                                        aria-label="Export Clean Sub-Module Report (DOCX)">
+                                                    <i class="bi bi-file-earmark-word-fill"></i>
+                                                </button>
                                                 <button type="button"
                                                         class="btn btn-sm btn-outline-secondary btn-icon-sm btn-edit-module"
                                                         data-id="<?= (int)$sm['id'] ?>"
@@ -666,7 +714,171 @@ document.addEventListener('DOMContentLoaded', function () {
         const tip = bootstrap.Tooltip.getOrCreateInstance(el, { trigger: 'hover focus' });
         el.addEventListener('click', () => tip.hide());
     });
+
+    // Export Report modal dynamic target wiring
+    const exportModalEl = document.getElementById('exportReportModal');
+    if (exportModalEl) {
+        exportModalEl.addEventListener('show.bs.modal', function (event) {
+            const trigger = event.relatedTarget;
+            const modId = trigger ? (trigger.getAttribute('data-export-module-id') || '0') : '0';
+            const modName = trigger ? (trigger.getAttribute('data-export-module-name') || 'Full Annual Report') : 'Full Annual Report';
+            const modeInp = document.getElementById('export-mode-input');
+            const modInp = document.getElementById('export-module-id-input');
+            const titleEl = document.getElementById('export-modal-title-text');
+            const descEl = document.getElementById('export-modal-desc');
+            if (parseInt(modId, 10) > 0) {
+                modeInp.value = 'report';
+                modInp.value = modId;
+                titleEl.textContent = 'Export Module Report';
+                descEl.innerHTML = 'Download a clean report for <strong></strong> (includes any sub-modules in your drag-and-drop serial order, without internal workflow metadata).';
+                descEl.querySelector('strong').textContent = modName;
+            } else {
+                modeInp.value = 'annual_report';
+                modInp.value = '0';
+                titleEl.textContent = 'Export Full Annual Report';
+                descEl.textContent = 'Download a clean Annual Report containing all modules and sub-modules in your exact drag-and-drop serial order, without unnecessary workflow metadata.';
+            }
+        });
+    }
+
+    // Drag & Drop Serial Reordering (SortableJS)
+    const csrfToken = <?= json_encode($csrfToken) ?>;
+    const apiModulesUrl = <?= json_encode(base_url('api/modules.php')) ?>;
+    const statusBadge = document.getElementById('module-reorder-status');
+
+    function setOrderStatus(state, text) {
+        if (!statusBadge) return;
+        if (state === 'saving') {
+            statusBadge.className = 'badge bg-primary-subtle text-primary border border-primary border-opacity-25 fw-semibold py-2 px-2';
+            statusBadge.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + text;
+        } else if (state === 'saved') {
+            statusBadge.className = 'badge bg-success-subtle text-success border border-success border-opacity-25 fw-semibold py-2 px-2';
+            statusBadge.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i>' + text;
+        } else if (state === 'error') {
+            statusBadge.className = 'badge bg-danger-subtle text-danger border border-danger border-opacity-25 fw-semibold py-2 px-2';
+            statusBadge.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i>' + text;
+        }
+    }
+
+    function refreshSerialBadges() {
+        const parentCards = Array.from(document.querySelectorAll('#sortable-parent-modules > .parent-module-card'));
+        parentCards.forEach((card, pIdx) => {
+            const pNum = pIdx + 1;
+            const pBadge = card.querySelector('.parent-serial-badge');
+            if (pBadge) pBadge.textContent = String(pNum);
+            const subRows = Array.from(card.querySelectorAll('tbody.sortable-submodules > tr.submodule-row'));
+            subRows.forEach((row, sIdx) => {
+                const sBadge = row.querySelector('.sub-serial-badge');
+                if (sBadge) sBadge.textContent = pNum + '.' + (sIdx + 1);
+            });
+        });
+    }
+
+    async function persistOrder(payload) {
+        setOrderStatus('saving', 'Saving order...');
+        try {
+            const res = await fetch(apiModulesUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+                body: JSON.stringify({ ...payload, csrf_token: csrfToken })
+            });
+            const data = await res.json();
+            if (res.ok && data.status === 'success') {
+                setOrderStatus('saved', 'Serial Order Saved');
+            } else {
+                setOrderStatus('error', data.message || 'Could not save order');
+            }
+        } catch (err) {
+            setOrderStatus('error', 'Failed to save order');
+        }
+    }
+
+    const parentContainer = document.getElementById('sortable-parent-modules');
+    if (parentContainer && typeof Sortable !== 'undefined') {
+        new Sortable(parentContainer, {
+            animation: 180,
+            handle: '.module-drag-handle',
+            ghostClass: 'module-drag-ghost',
+            onEnd: function () {
+                refreshSerialBadges();
+                const ids = Array.from(parentContainer.querySelectorAll(':scope > .parent-module-card'))
+                    .map(el => parseInt(el.dataset.moduleId || '0', 10))
+                    .filter(id => id > 0);
+                if (ids.length) {
+                    persistOrder({ action: 'reorder_modules', module_ids: ids });
+                }
+            }
+        });
+    }
+
+    document.querySelectorAll('tbody.sortable-submodules').forEach(tbody => {
+        if (typeof Sortable === 'undefined') return;
+        new Sortable(tbody, {
+            animation: 160,
+            handle: '.submodule-drag-handle',
+            ghostClass: 'module-drag-ghost',
+            onEnd: function () {
+                refreshSerialBadges();
+                const parentId = parseInt(tbody.dataset.parentId || '0', 10);
+                const ids = Array.from(tbody.querySelectorAll(':scope > tr.submodule-row'))
+                    .map(el => parseInt(el.dataset.moduleId || '0', 10))
+                    .filter(id => id > 0);
+                if (parentId > 0 && ids.length) {
+                    persistOrder({ action: 'reorder_submodules', parent_id: parentId, module_ids: ids });
+                }
+            }
+        });
+    });
 });
 </script>
+
+<!-- Modal Export Clean Module-Wise / Annual Report (DOCX) -->
+<div class="modal fade" id="exportReportModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="<?= base_url('export-docx.php') ?>" method="GET" class="modal-content">
+            <input type="hidden" name="mode" id="export-mode-input" value="annual_report">
+            <input type="hidden" name="module_id" id="export-module-id-input" value="0">
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title"><i class="bi bi-file-earmark-word-fill me-2"></i><span id="export-modal-title-text">Export Full Annual Report</span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="text-muted small mb-3" id="export-modal-desc">
+                    Download a clean Annual Report containing all modules and sub-modules in your exact drag-and-drop serial order, without unnecessary workflow metadata.
+                </p>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Reporting Year</label>
+                    <select class="form-select" name="year_id">
+                        <?php if (!empty($exportYears)): ?>
+                            <?php foreach ($exportYears as $ey): ?>
+                                <option value="<?= (int)$ey['id'] ?>" <?= ($currentExportYear && (int)$currentExportYear['id'] === (int)$ey['id']) ? 'selected' : '' ?>>
+                                    <?= htmlspecialchars($ey['year_label']) ?><?= ((int)$ey['is_current'] === 1) ? ' (Current)' : '' ?>
+                                </option>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                        <option value="0">All Reporting Years</option>
+                    </select>
+                </div>
+                <div class="mb-0">
+                    <label class="form-label fw-semibold">Include Submissions</label>
+                    <select class="form-select" name="scope">
+                        <option value="approved">JDR Approved Only (Final)</option>
+                        <option value="submitted">All Submitted &amp; Approved (Excl. Drafts)</option>
+                    </select>
+                    <div class="form-text">Internal IDs, emails, reviewer notes, form instructions, help text, and empty fields are omitted automatically.</div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-success fw-semibold">
+                    <i class="bi bi-download me-1"></i>Download DOCX Report
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- SortableJS for Drag & Drop Module Serial Reordering -->
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

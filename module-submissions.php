@@ -148,8 +148,8 @@ $sql = "
     SELECT s.*,
            u.full_name AS user_name, u.email AS user_email, u.designation AS user_desig, u.department_id AS user_dept_id,
            d.name AS department_name, d.code AS department_code,
-           m.name AS module_name, m.code AS module_code, m.icon AS module_icon, m.parent_id AS module_parent_id,
-           pm.name AS parent_module_name,
+           m.name AS module_name, m.code AS module_code, m.icon AS module_icon, m.parent_id AS module_parent_id, m.display_order AS module_display_order,
+           pm.name AS parent_module_name, pm.display_order AS parent_display_order,
            ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current,
            hod.full_name AS hod_reviewer_name,
            jdr.full_name AS jdr_reviewer_name
@@ -176,15 +176,17 @@ foreach ($submissions as $s) {
     $mKey = (int)$s['module_id'];
     if (!isset($groupedByModule[$mKey])) {
         $groupedByModule[$mKey] = [
-            'id'           => $mKey,
-            'name'         => $s['module_name'],
-            'parent_name'  => $s['parent_module_name'] ?? '',
-            'code'         => $s['module_code'],
-            'icon'         => $s['module_icon'] ?: 'bi-box-seam',
-            'depts'        => [],
-            'jdr_approved' => 0,
-            'pending'      => 0,
-            'items'        => [],
+            'id'            => $mKey,
+            'name'          => $s['module_name'],
+            'parent_name'   => $s['parent_module_name'] ?? '',
+            'display_order' => (int)($s['module_display_order'] ?? 0),
+            'parent_order'  => $s['parent_module_name'] ? (int)($s['parent_display_order'] ?? 0) : (int)($s['module_display_order'] ?? 0),
+            'code'          => $s['module_code'],
+            'icon'          => $s['module_icon'] ?: 'bi-box-seam',
+            'depts'         => [],
+            'jdr_approved'  => 0,
+            'pending'       => 0,
+            'items'         => [],
         ];
     }
     $groupedByModule[$mKey]['items'][] = $s;
@@ -217,6 +219,9 @@ foreach ($submissions as $s) {
     }
 }
 uasort($groupedByModule, static function ($a, $b) {
+    if ($a['parent_order'] !== $b['parent_order']) {
+        return $a['parent_order'] <=> $b['parent_order'];
+    }
     $pa = $a['parent_name'] !== '' ? $a['parent_name'] : $a['name'];
     $pb = $b['parent_name'] !== '' ? $b['parent_name'] : $b['name'];
     $cmp = strcasecmp($pa, $pb);
@@ -224,6 +229,9 @@ uasort($groupedByModule, static function ($a, $b) {
     $sa = $a['parent_name'] !== '' ? 1 : 0;
     $sb = $b['parent_name'] !== '' ? 1 : 0;
     if ($sa !== $sb) return $sa <=> $sb;
+    if ($a['display_order'] !== $b['display_order']) {
+        return $a['display_order'] <=> $b['display_order'];
+    }
     return strcasecmp($a['name'], $b['name']);
 });
 uasort($groupedByDept, static fn($a, $b) => strcasecmp($a['name'], $b['name']));
@@ -278,7 +286,23 @@ include __DIR__ . '/includes/header.php';
         </div>
 
         <div class="d-flex flex-wrap gap-2">
+            <button type="button"
+                    class="btn btn-success btn-sm shadow-sm"
+                    data-bs-toggle="modal"
+                    data-bs-target="#exportReportModal"
+                    data-export-module-id="0"
+                    data-export-module-name="Full Annual Report">
+                <i class="bi bi-file-earmark-word-fill me-1"></i> Export Annual Report
+            </button>
             <?php if ($module): ?>
+                <button type="button"
+                        class="btn btn-outline-success btn-sm"
+                        data-bs-toggle="modal"
+                        data-bs-target="#exportReportModal"
+                        data-export-module-id="<?= $moduleId ?>"
+                        data-export-module-name="<?= htmlspecialchars($module['name'], ENT_QUOTES) ?>">
+                    <i class="bi bi-file-earmark-text me-1"></i> Export Module Report
+                </button>
                 <a href="<?= base_url('module-builder.php?module_id=' . $moduleId) ?>" class="btn btn-outline-primary btn-sm">
                     <i class="bi bi-pencil-square me-1"></i> Manage Form
                 </a>
@@ -288,12 +312,6 @@ include __DIR__ . '/includes/header.php';
                 <a href="<?= base_url('module-view.php?module_id=' . $moduleId . '&preview=1') ?>" target="_blank" class="btn btn-outline-secondary btn-sm">
                     <i class="bi bi-eye me-1"></i> Preview Form
                 </a>
-                <?php if (!empty($submissions)): ?>
-                    <a href="<?= base_url('export-docx.php?module_id=' . $moduleId . '&export_all=1&status=' . urlencode($status) . '&q=' . urlencode($search) . ($yearFilter > 0 ? '&year_id=' . $yearFilter : '')) ?>"
-                       class="btn btn-success btn-sm shadow-sm">
-                        <i class="bi bi-file-earmark-word-fill me-1"></i> Export All Module Submissions (DOCX)
-                    </a>
-                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
@@ -464,10 +482,14 @@ include __DIR__ . '/includes/header.php';
                             </div>
                         </div>
                         <div class="d-flex flex-wrap align-items-center gap-2">
-                            <a href="<?= base_url('export-docx.php?module_id=' . $grp['id'] . '&export_all=1&status=' . urlencode($status) . '&q=' . urlencode($search) . ($yearFilter > 0 ? '&year_id=' . $yearFilter : '')) ?>"
-                               class="btn btn-sm btn-outline-success">
-                                <i class="bi bi-file-earmark-word-fill me-1"></i>Export Module (DOCX)
-                            </a>
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-success"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#exportReportModal"
+                                    data-export-module-id="<?= (int)$grp['id'] ?>"
+                                    data-export-module-name="<?= htmlspecialchars($grp['name'], ENT_QUOTES) ?>">
+                                <i class="bi bi-file-earmark-word-fill me-1"></i>Export Module Report
+                            </button>
                         </div>
                     </div>
                     <div class="table-responsive">
@@ -850,7 +872,87 @@ document.addEventListener('DOMContentLoaded', function () {
             bulkForm.submit();
         });
     }
+    // Export Report modal dynamic target wiring
+    const exportModalEl = document.getElementById('exportReportModal');
+    if (exportModalEl) {
+        exportModalEl.addEventListener('show.bs.modal', function (event) {
+            const trigger = event.relatedTarget;
+            const modId = trigger ? (trigger.getAttribute('data-export-module-id') || '0') : '0';
+            const modName = trigger ? (trigger.getAttribute('data-export-module-name') || 'Full Annual Report') : 'Full Annual Report';
+            const modeInp = document.getElementById('export-mode-input');
+            const modInp = document.getElementById('export-module-id-input');
+            const titleEl = document.getElementById('export-modal-title-text');
+            const descEl = document.getElementById('export-modal-desc');
+            if (parseInt(modId, 10) > 0) {
+                modeInp.value = 'report';
+                modInp.value = modId;
+                titleEl.textContent = 'Export Module Report';
+                descEl.innerHTML = 'Download a clean DOCX report for <strong></strong> without internal workflow metadata.';
+                descEl.querySelector('strong').textContent = modName;
+            } else {
+                modeInp.value = 'annual_report';
+                modInp.value = '0';
+                titleEl.textContent = 'Export Full Annual Report';
+                descEl.textContent = 'Download a clean Annual Report with all modules and sub-modules in your exact drag-and-drop serial order, without unnecessary workflow metadata.';
+            }
+        });
+    }
 });
 </script>
+
+<!-- Modal Export Clean Module-Wise / Annual Report (DOCX) -->
+<div class="modal fade" id="exportReportModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="<?= base_url('export-docx.php') ?>" method="GET" class="modal-content">
+            <input type="hidden" name="mode" id="export-mode-input" value="annual_report">
+            <input type="hidden" name="module_id" id="export-module-id-input" value="0">
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title"><i class="bi bi-file-earmark-word-fill me-2"></i><span id="export-modal-title-text">Export Full Annual Report</span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <p class="text-muted small mb-3" id="export-modal-desc">
+                    Download a clean Annual Report with all modules and sub-modules in your exact drag-and-drop serial order, without unnecessary workflow metadata.
+                </p>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Reporting Year</label>
+                    <select class="form-select" name="year_id">
+                        <?php foreach ($allYears as $ey): ?>
+                            <option value="<?= (int)$ey['id'] ?>" <?= ($yearFilter > 0 ? $yearFilter === (int)$ey['id'] : (int)$ey['is_current'] === 1) ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($ey['year_label']) ?><?= ((int)$ey['is_current'] === 1) ? ' (Current)' : '' ?>
+                            </option>
+                        <?php endforeach; ?>
+                        <option value="0" <?= $yearFilter === 0 && empty($allYears) ? 'selected' : '' ?>>All Reporting Years</option>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Department</label>
+                    <select class="form-select" name="department_id">
+                        <option value="0" <?= $departmentId === 0 ? 'selected' : '' ?>>All Departments</option>
+                        <?php foreach ($allDepartments as $ad): ?>
+                            <option value="<?= (int)$ad['id'] ?>" <?= $departmentId === (int)$ad['id'] ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($ad['name']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="mb-0">
+                    <label class="form-label fw-semibold">Include Submissions</label>
+                    <select class="form-select" name="scope">
+                        <option value="approved">JDR Approved Only (Final)</option>
+                        <option value="submitted">All Submitted &amp; Approved (Excl. Drafts)</option>
+                    </select>
+                    <div class="form-text">Internal IDs, emails, reviewer notes, form instructions, help text, and empty fields are omitted automatically.</div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-success fw-semibold">
+                    <i class="bi bi-download me-1"></i>Download DOCX Report
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

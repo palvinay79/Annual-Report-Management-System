@@ -64,7 +64,11 @@ if ($isAdmin) {
         FROM modules m
         LEFT JOIN modules pm ON pm.id = m.parent_id
         LEFT JOIN forms f ON f.module_id = m.id
-        ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
+        ORDER BY COALESCE(pm.display_order, m.display_order, 0) ASC,
+                 COALESCE(pm.name, m.name) ASC,
+                 CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC,
+                 COALESCE(m.display_order, 0) ASC,
+                 m.name ASC
     ");
     $stmtMods->execute([':cur_yid' => $currentYearId]);
     $allModules = $stmtMods->fetchAll();
@@ -199,7 +203,11 @@ if ($isAdmin) {
             LEFT JOIN modules pm ON pm.id = m.parent_id
             LEFT JOIN forms f ON f.module_id = m.id
             WHERE dma.department_id = :did
-            ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
+            ORDER BY COALESCE(pm.display_order, m.display_order, 0) ASC,
+                     COALESCE(pm.name, m.name) ASC,
+                     CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC,
+                     COALESCE(m.display_order, 0) ASC,
+                     m.name ASC
         ");
         $stmtDMods->execute([':did' => $hodDeptId, ':did2' => $hodDeptId, ':yid2' => $currentYearId]);
         $hodDeptModules = $stmtDMods->fetchAll();
@@ -250,7 +258,11 @@ if ($isAdmin) {
         LEFT JOIN forms f ON f.module_id = m.id
         LEFT JOIN form_submissions fs ON fs.module_id = m.id AND fs.user_id = :uid AND fs.annual_year_id = :cur_yid
         WHERE u.id = :uid2
-        ORDER BY COALESCE(pm.name, m.name) ASC, CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC, m.name ASC
+        ORDER BY COALESCE(pm.display_order, m.display_order, 0) ASC,
+                 COALESCE(pm.name, m.name) ASC,
+                 CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC,
+                 COALESCE(m.display_order, 0) ASC,
+                 m.name ASC
     ");
     $stmtMyMods->execute([
         ':uid'     => $user['id'],

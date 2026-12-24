@@ -64,6 +64,296 @@ class DocxGenerator {
     }
 
     /**
+     * Generates a clean, publication-ready Annual Report or Module-Wise Report (.docx).
+     * Strictly follows the provided section serial order and omits unnecessary workflow metadata
+     * (no submission IDs, emails, officer designations, reviewer notes, timestamps, help text, or instructions).
+     *
+     * @param array $sections List of top-level sections:
+     *   [
+     *     'serial'      => '1',
+     *     'name'        => 'Module Name',
+     *     'bundles'     => [ ...submission bundles... ], // parent's own submissions
+     *     'sub_modules' => [
+     *       [ 'serial' => '1.1', 'name' => 'Sub-Module Name', 'bundles' => [...] ],
+     *     ]
+     *   ]
+     */
+    public function generateAnnualReport(array $sections, string $yearLabel = '', ?string $singleModuleTitle = null): string {
+        if (empty($sections)) {
+            throw new InvalidArgumentException('No report sections available to export.');
+        }
+
+        $isFullReport = ($singleModuleTitle === null || trim($singleModuleTitle) === '');
+        $docTitle = $isFullReport
+            ? ('Annual Report' . ($yearLabel !== '' ? ' ' . $yearLabel : ''))
+            : trim($singleModuleTitle);
+        $rightHeader = $yearLabel !== '' ? ('Reporting Year: ' . $yearLabel) : 'Official Report';
+
+        $bodyXml = '';
+
+        // 1. Clean Title Header Block
+        $bodyXml .= '<w:p><w:pPr><w:spacing w:before="0" w:after="60"/></w:pPr>'
+            . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="1D4ED8"/><w:sz w:val="20"/></w:rPr>'
+            . '<w:t>' . $this->x(strtoupper($this->portalName)) . '</w:t></w:r></w:p>';
+
+        $bodyXml .= '<w:p><w:pPr><w:spacing w:before="0" w:after="80"/>'
+            . '<w:pBdr><w:bottom w:val="single" w:sz="18" w:space="8" w:color="1E3A8A"/></w:pBdr></w:pPr>'
+            . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="40"/></w:rPr>'
+            . '<w:t>' . $this->x($docTitle) . '</w:t></w:r></w:p>';
+
+        if ($yearLabel !== '') {
+            $bodyXml .= '<w:p><w:pPr><w:spacing w:before="80" w:after="200"/></w:pPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="475569"/><w:sz w:val="22"/></w:rPr>'
+                . '<w:t>' . $this->x('Reporting Year: ' . $yearLabel) . '</w:t></w:r></w:p>';
+        } else {
+            $bodyXml .= '<w:p><w:pPr><w:spacing w:before="40" w:after="140"/></w:pPr></w:p>';
+        }
+
+        // 2. Clean Table of Contents for Full Annual Report (reflects exact serial order)
+        if ($isFullReport && count($sections) > 1) {
+            $bodyXml .= '<w:p><w:pPr><w:spacing w:before="200" w:after="120"/>'
+                . '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="CBD5E1"/></w:pBdr></w:pPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="1E3A8A"/><w:sz w:val="26"/></w:rPr>'
+                . '<w:t>Contents</w:t></w:r></w:p>';
+
+            foreach ($sections as $sec) {
+                $bodyXml .= '<w:p><w:pPr><w:spacing w:before="60" w:after="40"/></w:pPr>'
+                    . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="22"/></w:rPr>'
+                    . '<w:t xml:space="preserve">' . $this->x($sec['serial'] . '. ' . $sec['name']) . '</w:t></w:r></w:p>';
+
+                if (!empty($sec['sub_modules'])) {
+                    foreach ($sec['sub_modules'] as $subSec) {
+                        $bodyXml .= '<w:p><w:pPr><w:spacing w:before="20" w:after="20"/><w:ind w:left="360"/></w:pPr>'
+                            . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="334155"/><w:sz w:val="20"/></w:rPr>'
+                            . '<w:t xml:space="preserve">' . $this->x($subSec['serial'] . ' ' . $subSec['name']) . '</w:t></w:r></w:p>';
+                    }
+                }
+            }
+
+            $bodyXml .= '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+        }
+
+        // 3. Render Sections Strictly in Serial Order
+        foreach ($sections as $idx => $sec) {
+            if ($idx > 0 && $isFullReport) {
+                $bodyXml .= '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+            }
+
+            $sectionHeading = $isFullReport ? ($sec['serial'] . '. ' . $sec['name']) : $sec['name'];
+            $bodyXml .= '<w:p><w:pPr><w:keepNext/><w:spacing w:before="120" w:after="140"/>'
+                . '<w:pBdr><w:bottom w:val="single" w:sz="10" w:space="5" w:color="1E3A8A"/></w:pBdr></w:pPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="1E3A8A"/><w:sz w:val="30"/></w:rPr>'
+                . '<w:t>' . $this->x($sectionHeading) . '</w:t></w:r></w:p>';
+
+            if (!empty($sec['bundles'])) {
+                $bodyXml .= $this->buildCleanBundlesXml($sec['bundles']);
+            }
+
+            if (!empty($sec['sub_modules'])) {
+                foreach ($sec['sub_modules'] as $subSec) {
+                    $subHeading = $isFullReport
+                        ? ($subSec['serial'] . ' ' . $subSec['name'])
+                        : ($subSec['serial'] . ' ' . $subSec['name']);
+                    $bodyXml .= '<w:p><w:pPr><w:keepNext/><w:spacing w:before="220" w:after="100"/>'
+                        . '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="3" w:color="CBD5E1"/></w:pBdr></w:pPr>'
+                        . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="25"/></w:rPr>'
+                        . '<w:t>' . $this->x($subHeading) . '</w:t></w:r></w:p>';
+
+                    $bodyXml .= $this->buildCleanBundlesXml($subSec['bundles']);
+                }
+            }
+        }
+
+        $sectPr = '<w:sectPr>'
+            . '<w:headerReference w:type="default" r:id="rId2"/>'
+            . '<w:footerReference w:type="default" r:id="rId3"/>'
+            . '<w:pgSz w:w="11906" w:h="16838"/>'
+            . '<w:pgMar w:top="1440" w:right="1260" w:bottom="1440" w:left="1260" w:header="720" w:footer="720" w:gutter="0"/>'
+            . '</w:sectPr>';
+
+        $documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            . 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            . '<w:body>' . $bodyXml . $sectPr . '</w:body>'
+            . '</w:document>';
+
+        $files = [
+            '[Content_Types].xml'          => $this->buildContentTypesXml(),
+            '_rels/.rels'                  => $this->buildRootRelsXml(),
+            'word/_rels/document.xml.rels' => $this->buildDocumentRelsXml(),
+            'word/styles.xml'              => $this->buildStylesXml(),
+            'word/header1.xml'             => $this->buildHeaderXml($docTitle, $rightHeader),
+            'word/footer1.xml'             => $this->buildCleanFooterXml(),
+            'word/document.xml'            => $documentXml,
+        ];
+
+        return $this->createZipBinary($files);
+    }
+
+    /**
+     * Renders clean department-grouped entries inside a module or sub-module section.
+     */
+    private function buildCleanBundlesXml(array $bundles): string {
+        $xml = '';
+        foreach ($bundles as $bundle) {
+            $sub    = $bundle['submission'];
+            $fields = $bundle['fields'];
+            $values = $bundle['values'];
+            $files  = $bundle['files'];
+
+            $contentXml = '';
+            $pendingQaRows = [];
+            $pendingHeadingXml = '';
+
+            $flushQaTable = function () use (&$pendingQaRows, &$pendingHeadingXml, &$contentXml) {
+                if (!empty($pendingQaRows)) {
+                    $contentXml .= $pendingHeadingXml;
+                    $pendingHeadingXml = '';
+                    $contentXml .= $this->buildCleanQaTableXml($pendingQaRows);
+                    $contentXml .= '<w:p><w:pPr><w:spacing w:before="40" w:after="80"/></w:pPr></w:p>';
+                    $pendingQaRows = [];
+                } else {
+                    $pendingHeadingXml = '';
+                }
+            };
+
+            foreach ($fields as $field) {
+                $fid   = (int)$field['id'];
+                $ftype = $field['field_type'];
+                $label = trim((string)$field['field_label']);
+
+                // Omit internal instructions from clean exported reports
+                if ($ftype === 'instructions') {
+                    continue;
+                }
+
+                if ($ftype === 'heading') {
+                    $flushQaTable();
+                    $pendingHeadingXml = '<w:p><w:pPr><w:keepNext/><w:spacing w:before="140" w:after="60"/></w:pPr>'
+                        . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="1E3A8A"/><w:sz w:val="22"/></w:rPr>'
+                        . '<w:t>' . $this->x($label) . '</w:t></w:r></w:p>';
+                    continue;
+                }
+
+                $rawVal  = $values[$fid] ?? null;
+                $fileRow = $files[$fid] ?? null;
+
+                if ($ftype === 'richtext') {
+                    $plainCheck = trim(strip_tags((string)$rawVal));
+                    $hasImg = (stripos((string)$rawVal, '<img') !== false);
+                    if ($plainCheck === '' && !$hasImg) {
+                        continue;
+                    }
+                    $pendingQaRows[] = [
+                        'label'   => $label,
+                        'type'    => 'richtext',
+                        'content' => (string)$rawVal,
+                    ];
+                } elseif ($ftype === 'file' || $ftype === 'image') {
+                    if ($fileRow) {
+                        $fileText = (string)$fileRow['original_name'];
+                    } elseif ($rawVal !== null && trim((string)$rawVal) !== '') {
+                        $fileText = trim((string)$rawVal);
+                    } else {
+                        continue; // Skip empty attachment fields
+                    }
+                    $pendingQaRows[] = [
+                        'label'   => $label,
+                        'type'    => 'text',
+                        'content' => $fileText,
+                    ];
+                } else {
+                    $plain = trim(format_field_value_plain($field, $rawVal, $fileRow));
+                    if ($plain === '' || $plain === '—' || $plain === '-') {
+                        continue; // Skip unanswered/empty fields
+                    }
+                    $pendingQaRows[] = [
+                        'label'   => $label,
+                        'type'    => 'text',
+                        'content' => $plain,
+                    ];
+                }
+            }
+
+            $flushQaTable();
+
+            if ($contentXml === '') {
+                continue;
+            }
+
+            $deptName = trim((string)($sub['user_department_name'] ?? ''));
+            if ($deptName !== '') {
+                $xml .= '<w:p><w:pPr><w:keepNext/><w:spacing w:before="140" w:after="70"/>'
+                    . '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>'
+                    . '<w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="2563EB"/></w:pBdr>'
+                    . '<w:ind w:left="80"/></w:pPr>'
+                    . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="1E293B"/><w:sz w:val="21"/></w:rPr>'
+                    . '<w:t>' . $this->x($deptName) . '</w:t></w:r></w:p>';
+            }
+
+            $xml .= $contentXml;
+        }
+        return $xml;
+    }
+
+    /**
+     * Builds a clean 2-column content table without help text or noisy header banners.
+     */
+    private function buildCleanQaTableXml(array $rows): string {
+        $labelW = 3000;
+        $valW   = 6386;
+
+        $xml = '<w:tbl><w:tblPr>'
+            . '<w:tblW w:w="9386" w:type="dxa"/>'
+            . '<w:tblBorders>'
+            . '<w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+            . '<w:left w:val="none"/>'
+            . '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+            . '<w:right w:val="none"/>'
+            . '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
+            . '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
+            . '</w:tblBorders>'
+            . '<w:tblCellMar><w:top w:w="95" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:bottom w:w="95" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tblCellMar>'
+            . '</w:tblPr>'
+            . '<w:tblGrid><w:gridCol w:w="' . $labelW . '"/><w:gridCol w:w="' . $valW . '"/></w:tblGrid>';
+
+        foreach ($rows as $row) {
+            $labelCell = '<w:tc><w:tcPr><w:tcW w:w="' . $labelW . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/></w:tcPr>'
+                . '<w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="1E293B"/><w:sz w:val="20"/></w:rPr>'
+                . '<w:t xml:space="preserve">' . $this->x($row['label']) . '</w:t></w:r></w:p></w:tc>';
+
+            $valParagraphs = ($row['type'] === 'richtext')
+                ? $this->htmlToWordParagraphs($row['content'])
+                : $this->plainTextToWordParagraphs($row['content']);
+
+            $valCell = '<w:tc><w:tcPr><w:tcW w:w="' . $valW . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:tcPr>'
+                . $valParagraphs
+                . '</w:tc>';
+
+            $xml .= '<w:tr><w:trPr><w:cantSplit/></w:trPr>' . $labelCell . $valCell . '</w:tr>';
+        }
+
+        $xml .= '</w:tbl>';
+        return $xml;
+    }
+
+    /**
+     * Clean footer showing only page numbers (no timestamp clutter).
+     */
+    private function buildCleanFooterXml(): string {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            . '<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/></w:pBdr>'
+            . '<w:jc w:val="right"/></w:pPr>'
+            . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="64748B"/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve">Page </w:t></w:r>'
+            . '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'
+            . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="64748B"/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve"> of </w:t></w:r>'
+            . '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'
+            . '</w:p></w:ftr>';
+    }
+
+    /**
      * Builds the OpenXML content for a single submission record.
      */
     private function buildSubmissionBodyXml(array $bundle): string {

@@ -810,6 +810,10 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
                     $pdo->exec("ALTER TABLE modules ADD COLUMN parent_id INT UNSIGNED NULL DEFAULT NULL AFTER id");
                     $pdo->exec("ALTER TABLE modules ADD INDEX idx_modules_parent (parent_id)");
                 }
+                if (!in_array('display_order', $modCols, true)) {
+                    $pdo->exec("ALTER TABLE modules ADD COLUMN display_order INT NOT NULL DEFAULT 0 AFTER parent_id");
+                    $pdo->exec("ALTER TABLE modules ADD INDEX idx_modules_order (display_order)");
+                }
             }
             $hasFfTbl = $pdo->query("SHOW TABLES LIKE 'form_fields'")->rowCount() > 0;
             if ($hasFfTbl) {
@@ -826,6 +830,48 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
                     $pdo->exec("ALTER TABLE modules ADD COLUMN parent_id INTEGER NULL DEFAULT NULL");
                     $pdo->exec("CREATE INDEX IF NOT EXISTS idx_modules_parent ON modules(parent_id)");
                 }
+                if (!in_array('display_order', $modCols, true)) {
+                    $pdo->exec("ALTER TABLE modules ADD COLUMN display_order INTEGER NOT NULL DEFAULT 0");
+                    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_modules_order ON modules(display_order)");
+                }
+            }
+        }
+
+        // Backfill sequential display_order strictly once if not yet initialized
+        if (get_app_setting($pdo, 'modules_display_order_v1') !== '1') {
+            $hasModChk = ($driver === 'mysql')
+                ? ($pdo->query("SHOW TABLES LIKE 'modules'")->rowCount() > 0)
+                : (bool)$pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='modules'")->fetchColumn();
+            if ($hasModChk) {
+                $rowsOrd = $pdo->query("SELECT id, parent_id, name, display_order FROM modules ORDER BY COALESCE(display_order, 0) ASC, name ASC, id ASC")->fetchAll();
+                $needsSeed = true;
+                foreach ($rowsOrd as $ro) {
+                    if ((int)($ro['display_order'] ?? 0) > 0) {
+                        $needsSeed = false;
+                        break;
+                    }
+                }
+                if ($needsSeed && !empty($rowsOrd)) {
+                    $updOrd = $pdo->prepare("UPDATE modules SET display_order = :ord WHERE id = :id");
+                    $topIdx = 1;
+                    $childIdxByParent = [];
+                    foreach ($rowsOrd as $ro) {
+                        $pid = !empty($ro['parent_id']) ? (int)$ro['parent_id'] : 0;
+                        if ($pid === 0) {
+                            $updOrd->execute([':ord' => $topIdx++, ':id' => (int)$ro['id']]);
+                        }
+                    }
+                    foreach ($rowsOrd as $ro) {
+                        $pid = !empty($ro['parent_id']) ? (int)$ro['parent_id'] : 0;
+                        if ($pid > 0) {
+                            if (!isset($childIdxByParent[$pid])) {
+                                $childIdxByParent[$pid] = 1;
+                            }
+                            $updOrd->execute([':ord' => $childIdxByParent[$pid]++, ':id' => (int)$ro['id']]);
+                        }
+                    }
+                }
+                set_app_setting($pdo, 'modules_display_order_v1', '1');
             }
         }
     } catch (Throwable $e) {
@@ -859,6 +905,7 @@ function initSqliteSchema(PDO $pdo): void {
     CREATE TABLE IF NOT EXISTS modules (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         parent_id INTEGER NULL DEFAULT NULL,
+        display_order INTEGER NOT NULL DEFAULT 0,
         code TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
         description TEXT,
