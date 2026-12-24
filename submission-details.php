@@ -16,6 +16,7 @@ require_once __DIR__ . '/includes/form_helpers.php';
 require_reviewer();
 $currentUser = get_current_user_data();
 $isAdmin     = is_admin();
+$isDirector  = is_director();
 $isJdr       = is_jdr();
 $isHod       = is_hod();
 $db          = getDb();
@@ -36,8 +37,8 @@ $fields = $bundle['fields'];
 $values = $bundle['values'];
 $files  = $bundle['files'];
 
-// Enforce strict department isolation for HOD / Incharge only (Admin & JDR Incharge have cross-department review visibility)
-if (!$isAdmin && !$isJdr) {
+// Enforce strict department isolation for HOD / Incharge only (Admin, Director & JDR Incharge have cross-department visibility)
+if (!$isAdmin && !$isDirector && !$isJdr) {
     $hodDeptId = (int)($currentUser['department_id'] ?? 0);
     $subDeptId = (int)($sub['user_department_id'] ?? 0);
     if ($hodDeptId <= 0 || $subDeptId !== $hodDeptId) {
@@ -65,6 +66,9 @@ $isDirectJdr  = is_jdr_department(
 
 // Handle POST Actions (CSRF-Protected)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    if ($isDirector) {
+        redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Director account has view-only access on submissions.'));
+    }
     if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
         redirect("submission-details.php?id={$submissionId}&error=" . urlencode('Security token expired. Please refresh and try again.'));
     }
@@ -203,10 +207,10 @@ $stMeta       = get_submission_status_meta($sub['status']);
 $canHodReview = ($isHod && $subIsCurYear && in_array($sub['status'], ['pending_hod', 'submitted'], true));
 $canJdrReview = ($isJdr && $subIsCurYear && $sub['status'] === 'forwarded_to_jdr');
 
-$backUrl = $isAdmin
+$backUrl = ($isAdmin || $isDirector)
     ? base_url('module-submissions.php?module_id=' . (int)$sub['module_id'])
     : base_url('hod-reviews.php');
-$backLabel = $isAdmin
+$backLabel = ($isAdmin || $isDirector)
     ? 'Back to ' . $sub['module_name'] . ' Submissions'
     : ($isJdr ? 'Back to JDR Approval Queue' : 'Back to HOD / Incharge Review Queue');
 

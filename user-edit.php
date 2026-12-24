@@ -55,8 +55,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($role === ROLE_USER) {
                 $role = ROLE_NODAL;
             }
-            if (!in_array($role, [ROLE_ADMIN, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+            if (!in_array($role, [ROLE_ADMIN, ROLE_DIRECTOR, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
                 $role = ROLE_NODAL;
+            }
+            if ($role === ROLE_DIRECTOR) {
+                $existingDir = get_director_user();
+                if ($existingDir && (int)$existingDir['id'] !== $targetId) {
+                    $error = 'Only one Director account is allowed in the portal (' . $existingDir['full_name'] . ' already holds this role).';
+                }
             }
             if (!in_array($approvalStatus, ['pending', 'approved', 'rejected'], true)) {
                 $approvalStatus = 'approved';
@@ -67,7 +73,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        if ($fullName === '' || $email === '') {
+        if (!empty($error)) {
+            // Preserve validation error from single-director check
+        } elseif ($fullName === '' || $email === '') {
             $error = 'Full Name and Email Address are required.';
         } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $error = 'Please enter a valid email address.';
@@ -277,10 +285,17 @@ include __DIR__ . '/includes/header.php';
                                             $selectedRole = ROLE_NODAL;
                                         }
                                     ?>
+                                    <?php
+                                        $existingDirOpt = get_director_user();
+                                        $dirTakenByOther = ($existingDirOpt && (int)$existingDirOpt['id'] !== $targetId);
+                                    ?>
                                     <select class="form-select" name="role" id="edit-user-role">
                                         <option value="NODAL_OFFICER" <?= ($selectedRole === ROLE_NODAL) ? 'selected' : '' ?>>Nodal Officer (Fills &amp; Submits Dept Modules)</option>
                                         <option value="HOD" <?= ($selectedRole === ROLE_HOD) ? 'selected' : '' ?>>HOD / Incharge (Reviews &amp; Forwards to JDR)</option>
                                         <option value="JDR" <?= ($selectedRole === ROLE_JDR) ? 'selected' : '' ?>>JDR Incharge (Final Approver for All Depts)</option>
+                                        <option value="DIRECTOR" <?= ($selectedRole === ROLE_DIRECTOR) ? 'selected' : '' ?> <?= $dirTakenByOther ? 'disabled' : '' ?>>
+                                            Director (Read-Only Oversight + Late Approvals)<?= $dirTakenByOther ? ' — Already Created' : '' ?>
+                                        </option>
                                         <option value="ADMIN" <?= ($selectedRole === ROLE_ADMIN) ? 'selected' : '' ?>>Admin (Full System Access)</option>
                                     </select>
                                 <?php endif; ?>

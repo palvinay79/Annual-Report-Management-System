@@ -8,11 +8,16 @@
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
 
-require_admin();
+require_admin_or_director();
 $db = getDb();
+$isAdmin = is_admin();
+$isDirector = is_director();
 $csrfToken = get_csrf_token();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$isAdmin) {
+        redirect('annual-years.php?error=' . urlencode('Director account has view-only access and cannot modify annual years.'));
+    }
     if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
         redirect('annual-years.php?error=' . urlencode('Security validation failed. Please refresh and try again.'));
     }
@@ -182,9 +187,15 @@ include __DIR__ . '/includes/header.php';
             <a href="<?= base_url('module-submissions.php') ?>" class="btn btn-outline-secondary">
                 <i class="bi bi-inbox-fill me-1"></i> View Submissions
             </a>
-            <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addYearModal">
-                <i class="bi bi-calendar-plus-fill me-1"></i> Add Calendar Year
-            </button>
+            <?php if ($isAdmin): ?>
+                <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addYearModal">
+                    <i class="bi bi-calendar-plus-fill me-1"></i> Add Calendar Year
+                </button>
+            <?php else: ?>
+                <span class="badge bg-info-subtle text-info-emphasis border border-info border-opacity-25 px-3 py-2 align-self-center">
+                    <i class="bi bi-eye me-1"></i>View-Only Mode
+                </span>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -242,13 +253,15 @@ include __DIR__ . '/includes/header.php';
                         <th>Period Dates</th>
                         <th>Access Mode</th>
                         <th>Submissions</th>
-                        <th class="text-end">Actions</th>
+                        <?php if ($isAdmin): ?>
+                            <th class="text-end">Actions</th>
+                        <?php endif; ?>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if (empty($years)): ?>
                         <tr>
-                            <td colspan="5" class="text-center py-5 text-muted">
+                            <td colspan="<?= $isAdmin ? 5 : 4 ?>" class="text-center py-5 text-muted">
                                 <i class="bi bi-calendar-x fs-1 d-block mb-2 opacity-50"></i>
                                 <div class="fw-semibold text-dark mb-1">No Annual Years Configured</div>
                                 <p class="small mb-3">Click "Add Calendar Year" to create a reporting year such as 2026.</p>
@@ -292,6 +305,7 @@ include __DIR__ . '/includes/header.php';
                                         (<?= (int)$yr['finalized_count'] ?> Forwarded<?= (int)$yr['pending_hod_count'] > 0 ? ', ' . (int)$yr['pending_hod_count'] . ' Pending HOD' : '' ?>)
                                     </a>
                                 </td>
+                                <?php if ($isAdmin): ?>
                                 <td class="text-end">
                                     <div class="d-inline-flex gap-1">
                                         <?php if (!$isCur): ?>
@@ -327,6 +341,7 @@ include __DIR__ . '/includes/header.php';
                                         <?php endif; ?>
                                     </div>
                                 </td>
+                                <?php endif; ?>
                             </tr>
                         <?php endforeach; ?>
                     <?php endif; ?>
@@ -336,6 +351,7 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if ($isAdmin): ?>
 <!-- Modal: Add Annual Year -->
 <div class="modal fade" id="addYearModal" tabindex="-1">
     <div class="modal-dialog">
@@ -424,5 +440,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 </script>
+<?php endif; ?>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

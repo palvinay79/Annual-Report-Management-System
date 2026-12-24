@@ -10,6 +10,7 @@ define('APP_VERSION', '3.0.0');
 
 // System Roles
 define('ROLE_ADMIN', 'ADMIN');                 // System Administrator (Full Portal Access)
+define('ROLE_DIRECTOR', 'DIRECTOR');           // Director (Single Account, Full Read-Only View + Late Submission Approvals)
 define('ROLE_JDR', 'JDR');                     // JDR Incharge (Final Approver for all departments)
 define('ROLE_HOD', 'HOD');                     // HOD / Incharge (Reviews & forwards department submissions to JDR)
 define('ROLE_NODAL', 'NODAL_OFFICER');         // Nodal Officer (Fills & submits department modules)
@@ -20,11 +21,12 @@ define('DEPT_JDR_CODE', 'DEPT_JDR');
 
 // Role Labels
 const ROLE_NAMES = [
-    ROLE_ADMIN => 'Admin (Administrator)',
-    ROLE_JDR   => 'JDR Incharge',
-    ROLE_HOD   => 'HOD / Incharge',
-    ROLE_NODAL => 'Nodal Officer',
-    ROLE_USER  => 'Nodal Officer',
+    ROLE_ADMIN    => 'Admin (Administrator)',
+    ROLE_DIRECTOR => 'Director',
+    ROLE_JDR      => 'JDR Incharge',
+    ROLE_HOD      => 'HOD / Incharge',
+    ROLE_NODAL    => 'Nodal Officer',
+    ROLE_USER     => 'Nodal Officer',
 ];
 
 // Path constants

@@ -14,6 +14,7 @@ require_login();
 
 $user = get_current_user_data();
 $isAdmin = is_admin();
+$isDirector = is_director();
 $isJdr = is_jdr();
 $isHod = is_hod();
 $isJdrDeptUser = is_jdr_department(
@@ -33,11 +34,63 @@ $hodStats = ['pending' => 0, 'returned' => 0, 'forwarded' => 0, 'returned_jdr' =
 $hodDeptModules = [];
 $jdrQueue = [];
 $jdrStats = ['pending' => 0, 'returned' => 0, 'approved' => 0, 'total' => 0, 'direct_pending' => 0];
+$submissionDeadline = get_submission_deadline();
+$deadlinePassed = is_submission_deadline_passed($submissionDeadline);
+$pendingLateRequestsCount = 0;
+$pendingLateRequestsList = [];
+$pendingGaps = ['rows' => [], 'summary' => ['total_expected' => 0, 'not_started' => 0, 'draft' => 0, 'returned' => 0, 'pending_hod' => 0, 'pending_jdr' => 0, 'jdr_approved' => 0]];
+$directorJdrQueue = [];
 
 $unseenSubsInfo = ['total' => 0, 'jdr_approved' => 0];
-if ($isAdmin) {
+if ($isAdmin || $isDirector) {
     $stats = get_admin_stats();
-    $unseenSubsInfo = get_admin_unseen_submissions_info((int)$user['id'], $currentYearId);
+    $pendingLateRequestsCount = get_pending_late_requests_count();
+    $pendingGaps = get_pending_submission_gaps($db, $currentYearId);
+    if ($isAdmin) {
+        $unseenSubsInfo = get_admin_unseen_submissions_info((int)$user['id'], $currentYearId);
+    }
+    if ($isDirector) {
+        try {
+            $pendingLateRequestsList = $db->query("
+                SELECT lsr.*,
+                       u.full_name AS user_name, u.email AS user_email,
+                       d.name AS dept_name,
+                       m.name AS module_name,
+                       pm.name AS parent_module_name
+                FROM late_submission_requests lsr
+                JOIN users u ON u.id = lsr.user_id
+                LEFT JOIN departments d ON d.id = lsr.department_id
+                JOIN modules m ON m.id = lsr.module_id
+                LEFT JOIN modules pm ON pm.id = m.parent_id
+                WHERE lsr.status = 'pending'
+                ORDER BY lsr.id DESC
+                LIMIT 6
+            ")->fetchAll();
+        } catch (Throwable $e) {
+            $pendingLateRequestsList = [];
+        }
+
+        $stmtDJ = $db->prepare("
+            SELECT s.*,
+                   u.full_name AS user_name, u.email AS user_email, u.department_id AS user_dept_id,
+                   d.name AS dept_name, d.code AS dept_code, d.reports_to AS dept_reports_to,
+                   m.name AS module_name,
+                   pm.name AS parent_module_name
+            FROM form_submissions s
+            JOIN users u ON u.id = s.user_id
+            LEFT JOIN departments d ON d.id = u.department_id
+            JOIN modules m ON m.id = s.module_id
+            LEFT JOIN modules pm ON pm.id = m.parent_id
+            WHERE s.annual_year_id = :yid
+              AND s.status IN ('forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved')
+            ORDER BY
+                CASE s.status WHEN 'forwarded_to_jdr' THEN 0 WHEN 'returned_by_jdr' THEN 1 WHEN 'jdr_approved' THEN 2 ELSE 3 END ASC,
+                s.updated_at DESC
+            LIMIT 8
+        ");
+        $stmtDJ->execute([':yid' => $currentYearId]);
+        $directorJdrQueue = $stmtDJ->fetchAll();
+    }
 
     $recentUsers = $db->query("
         SELECT u.*,
@@ -306,6 +359,8 @@ include __DIR__ . '/includes/header.php';
             <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                 <?php if ($isAdmin): ?>
                     <span class="badge bg-danger bg-opacity-75 text-white text-uppercase"><i class="bi bi-shield-fill me-1"></i>Administrator</span>
+                <?php elseif ($isDirector): ?>
+                    <span class="badge bg-light text-dark text-uppercase"><i class="bi bi-eye-fill me-1"></i>Director &bull; View-Only Oversight</span>
                 <?php elseif ($isJdr): ?>
                     <span class="badge bg-warning text-dark text-uppercase"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
                 <?php elseif ($isHod): ?>
@@ -332,6 +387,8 @@ include __DIR__ . '/includes/header.php';
             <p class="text-white-50 mb-0 small">
                 <?php if ($isAdmin): ?>
                     Approve accounts, configure calendar years, manage departments &amp; modules, assign modules, and oversee all submissions.
+                <?php elseif ($isDirector): ?>
+                    Read-only oversight of all departments, users, submissions, pending gaps, and JDR review progress. Approve or reject late submission requests past the deadline.
                 <?php elseif ($isJdr): ?>
                     Final approval authority across all departments. Review forwarded reports and direct JDR department submissions, approve or return with remarks.
                     <?php if (!empty($user['department'])): ?>
@@ -367,6 +424,21 @@ include __DIR__ . '/includes/header.php';
                 </a>
                 <a href="<?= base_url('assignments.php') ?>" class="btn btn-primary btn-sm fw-semibold shadow-sm">
                     <i class="bi bi-building-check me-1"></i> Assign to Depts
+                </a>
+            </div>
+        <?php elseif ($isDirector): ?>
+            <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
+                <a href="<?= base_url('pending-submissions.php') ?>" class="btn btn-warning btn-sm fw-semibold">
+                    <i class="bi bi-hourglass-split me-1"></i> Where Pending
+                </a>
+                <a href="<?= base_url('director-requests.php') ?>" class="btn btn-light btn-sm fw-semibold">
+                    <i class="bi bi-unlock-fill me-1 text-danger"></i> Late Requests<?= $pendingLateRequestsCount > 0 ? ' (' . $pendingLateRequestsCount . ')' : '' ?>
+                </a>
+                <a href="<?= base_url('hod-reviews.php') ?>" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-clipboard2-check-fill me-1"></i> Review Queue
+                </a>
+                <a href="<?= base_url('module-submissions.php') ?>" class="btn btn-outline-light btn-sm fw-semibold">
+                    <i class="bi bi-inbox-fill me-1"></i> All Submissions
                 </a>
             </div>
         <?php elseif ($isJdr): ?>
@@ -416,6 +488,36 @@ include __DIR__ . '/includes/header.php';
 
     <?php if ($isAdmin): ?>
         <!-- ================= ADMINISTRATOR VIEW ================= -->
+        <?php if ($submissionDeadline): ?>
+            <div class="alert <?= $deadlinePassed ? 'alert-danger border-danger' : 'alert-light border' ?> d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm mb-4">
+                <div class="d-flex align-items-center gap-2">
+                    <i class="bi <?= $deadlinePassed ? 'bi-lock-fill text-danger' : 'bi-calendar-event-fill text-primary' ?> fs-5"></i>
+                    <div class="small">
+                        <strong>Report Submission Deadline:</strong> <?= htmlspecialchars(format_date($submissionDeadline)) ?>
+                        <?php if ($deadlinePassed): ?>
+                            <span class="badge bg-danger text-white ms-1">Passed &mdash; Locked</span>
+                        <?php else: ?>
+                            <?php $admDays = get_days_until_deadline($submissionDeadline); ?>
+                            <?php if ($admDays !== null): ?>
+                                <span class="badge bg-primary-subtle text-primary border border-primary border-opacity-25 ms-1"><?= $admDays === 0 ? 'Due Today' : $admDays . ' days left' ?></span>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                        <?php if ($pendingLateRequestsCount > 0): ?>
+                            &bull; <span class="text-danger fw-semibold"><?= $pendingLateRequestsCount ?> pending late request<?= $pendingLateRequestsCount === 1 ? '' : 's' ?></span>
+                        <?php endif; ?>
+                    </div>
+                </div>
+                <div class="d-flex gap-2">
+                    <a href="<?= base_url('pending-submissions.php') ?>" class="btn btn-outline-secondary btn-sm fw-semibold">
+                        <i class="bi bi-hourglass-split me-1"></i> Pending Gaps
+                    </a>
+                    <a href="<?= base_url('settings.php') ?>" class="btn btn-outline-primary btn-sm fw-semibold">
+                        <i class="bi bi-gear-fill me-1"></i> Settings
+                    </a>
+                </div>
+            </div>
+        <?php endif; ?>
+
         <?php if (($stats['pending_users'] ?? 0) > 0): ?>
             <div class="alert alert-warning border-warning d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm mb-4">
                 <div class="d-flex align-items-center">
@@ -680,6 +782,275 @@ include __DIR__ . '/includes/header.php';
                         </table>
                     </div>
                 </div>
+            </div>
+        </div>
+
+    <?php elseif ($isDirector): ?>
+        <!-- ================= DIRECTOR OVERSIGHT VIEW (READ-ONLY + LATE APPROVALS) ================= -->
+        <?php if ($pendingLateRequestsCount > 0): ?>
+            <div class="alert alert-danger border-danger d-flex flex-wrap justify-content-between align-items-center gap-2 shadow-sm mb-4">
+                <div class="d-flex align-items-center">
+                    <i class="bi bi-unlock-fill fs-4 text-danger me-3"></i>
+                    <div>
+                        <div class="fw-bold text-dark"><?= $pendingLateRequestsCount ?> Pending Late Submission Request<?= $pendingLateRequestsCount === 1 ? '' : 's' ?></div>
+                        <div class="small text-secondary">Officers have missed the submission deadline and are requesting your approval to unlock editing.</div>
+                    </div>
+                </div>
+                <a href="<?= base_url('director-requests.php') ?>" class="btn btn-danger btn-sm fw-semibold">
+                    <i class="bi bi-check2-square me-1"></i> Review Requests
+                </a>
+            </div>
+        <?php endif; ?>
+
+        <?php $gapSum = $pendingGaps['summary']; ?>
+        <div class="row g-3 mb-4">
+            <div class="col-sm-6 col-xl-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Total Users</div>
+                            <div class="fs-3 fw-bold text-dark mt-1"><?= (int)$stats['total_users'] ?></div>
+                            <div class="text-muted fs-8 mt-1"><?= (int)$stats['active_users'] ?> active<?= ($stats['pending_users'] ?? 0) > 0 ? ' &bull; ' . (int)$stats['pending_users'] . ' pending' : '' ?></div>
+                        </div>
+                        <div class="stat-icon bg-primary bg-opacity-10 text-primary"><i class="bi bi-people-fill"></i></div>
+                    </div>
+                    <div class="mt-3 pt-2 border-top">
+                        <a href="<?= base_url('users.php') ?>" class="text-decoration-none small text-primary fw-semibold">View Directory &rarr;</a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-xl-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Modules &amp; Depts</div>
+                            <div class="fs-3 fw-bold text-dark mt-1"><?= (int)$stats['total_modules'] ?> <span class="fs-6 text-muted fw-normal">/ <?= (int)$stats['total_departments'] ?></span></div>
+                            <div class="text-muted fs-8 mt-1"><?= (int)$stats['published_forms'] ?> published &bull; <?= (int)$stats['total_assignments'] ?> assignments</div>
+                        </div>
+                        <div class="stat-icon bg-success bg-opacity-10 text-success"><i class="bi bi-boxes"></i></div>
+                    </div>
+                    <div class="mt-3 pt-2 border-top d-flex justify-content-between">
+                        <a href="<?= base_url('modules.php') ?>" class="text-decoration-none small text-success fw-semibold">Modules &rarr;</a>
+                        <a href="<?= base_url('departments.php') ?>" class="text-decoration-none small text-dark fw-semibold">Depts &rarr;</a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-xl-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Pending Gaps</div>
+                            <div class="fs-3 fw-bold text-danger mt-1"><?= (int)($gapSum['not_started'] + $gapSum['draft'] + $gapSum['returned']) ?></div>
+                            <div class="text-muted fs-8 mt-1">
+                                <?= (int)$gapSum['not_started'] ?> not started &bull; <?= (int)$gapSum['draft'] ?> draft &bull; <?= (int)$gapSum['returned'] ?> returned
+                            </div>
+                        </div>
+                        <div class="stat-icon bg-danger bg-opacity-10 text-danger"><i class="bi bi-hourglass-split"></i></div>
+                    </div>
+                    <div class="mt-3 pt-2 border-top">
+                        <a href="<?= base_url('pending-submissions.php') ?>" class="text-decoration-none small text-danger fw-semibold">See Where Pending &rarr;</a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-xl-3">
+                <div class="stat-card">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="text-muted fs-8 fw-semibold text-uppercase">Submission Deadline</div>
+                            <div class="fs-5 fw-bold mt-1 <?= $deadlinePassed ? 'text-danger' : 'text-dark' ?>">
+                                <?= $submissionDeadline ? htmlspecialchars(format_date($submissionDeadline)) : 'Not Set' ?>
+                            </div>
+                            <div class="text-muted fs-8 mt-1">
+                                <?php if (!$submissionDeadline): ?>
+                                    Set by System Admin
+                                <?php elseif ($deadlinePassed): ?>
+                                    <span class="text-danger fw-semibold">Passed &bull; Locks active</span>
+                                <?php else: ?>
+                                    <?php $dirDays = get_days_until_deadline($submissionDeadline); ?>
+                                    <?= $dirDays === 0 ? 'Due Today' : ($dirDays . ' day' . ($dirDays === 1 ? '' : 's') . ' remaining') ?>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                        <div class="stat-icon bg-warning bg-opacity-10 text-warning"><i class="bi bi-calendar-event-fill"></i></div>
+                    </div>
+                    <div class="mt-3 pt-2 border-top d-flex justify-content-between">
+                        <a href="<?= base_url('director-requests.php') ?>" class="text-decoration-none small text-danger fw-semibold">Late Reqs (<?= $pendingLateRequestsCount ?>) &rarr;</a>
+                        <a href="<?= base_url('settings.php') ?>" class="text-decoration-none small text-secondary fw-semibold">View &rarr;</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Submission Progress Snapshot (All Departments × Assigned Modules) -->
+        <div class="card border-0 shadow-sm rounded-3 mb-4">
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-bar-chart-fill text-primary me-2"></i>Overall Submission Status (<?= $currentYear ? htmlspecialchars($currentYear['year_label']) : 'Current Year' ?>)
+                </h6>
+                <a href="<?= base_url('pending-submissions.php') ?>" class="btn btn-sm btn-outline-primary">Open Full Pending Tracker</a>
+            </div>
+            <div class="card-body py-3">
+                <div class="row g-2 text-center">
+                    <div class="col-6 col-md-2"><div class="p-2 rounded bg-light border"><div class="fs-4 fw-bold text-dark"><?= (int)$gapSum['total_expected'] ?></div><div class="fs-9 text-muted text-uppercase fw-semibold">Assigned</div></div></div>
+                    <div class="col-6 col-md-2"><div class="p-2 rounded bg-danger-subtle border border-danger border-opacity-25"><div class="fs-4 fw-bold text-danger"><?= (int)$gapSum['not_started'] ?></div><div class="fs-9 text-danger-emphasis text-uppercase fw-semibold">Not Started</div></div></div>
+                    <div class="col-6 col-md-2"><div class="p-2 rounded bg-warning-subtle border border-warning border-opacity-25"><div class="fs-4 fw-bold text-warning-emphasis"><?= (int)($gapSum['draft'] + $gapSum['returned']) ?></div><div class="fs-9 text-warning-emphasis text-uppercase fw-semibold">Draft / Returned</div></div></div>
+                    <div class="col-6 col-md-2"><div class="p-2 rounded bg-info-subtle border border-info border-opacity-25"><div class="fs-4 fw-bold text-info-emphasis"><?= (int)$gapSum['pending_hod'] ?></div><div class="fs-9 text-info-emphasis text-uppercase fw-semibold">With HOD</div></div></div>
+                    <div class="col-6 col-md-2"><div class="p-2 rounded bg-primary-subtle border border-primary border-opacity-25"><div class="fs-4 fw-bold text-primary"><?= (int)$gapSum['pending_jdr'] ?></div><div class="fs-9 text-primary text-uppercase fw-semibold">With JDR</div></div></div>
+                    <div class="col-6 col-md-2"><div class="p-2 rounded bg-success-subtle border border-success border-opacity-25"><div class="fs-4 fw-bold text-success"><?= (int)$gapSum['jdr_approved'] ?></div><div class="fs-9 text-success-emphasis text-uppercase fw-semibold">Approved</div></div></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-4 mb-4">
+            <!-- Pending Late Submission Requests -->
+            <div class="col-lg-5">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold mb-0 text-dark">
+                            <i class="bi bi-unlock-fill text-danger me-2"></i>Pending Late Requests (<?= $pendingLateRequestsCount ?>)
+                        </h6>
+                        <a href="<?= base_url('director-requests.php') ?>" class="btn btn-sm btn-outline-danger">Manage All</a>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-arms align-middle mb-0">
+                            <tbody>
+                                <?php if (empty($pendingLateRequestsList)): ?>
+                                    <tr><td class="text-center py-4 text-muted small">No pending late submission requests right now.</td></tr>
+                                <?php else: ?>
+                                    <?php foreach ($pendingLateRequestsList as $lr): ?>
+                                        <tr>
+                                            <td>
+                                                <div class="fw-bold text-dark small"><?= htmlspecialchars($lr['user_name']) ?></div>
+                                                <div class="text-muted fs-9"><?= htmlspecialchars($lr['dept_name'] ?: '—') ?> &bull; <?= htmlspecialchars($lr['module_name']) ?></div>
+                                                <div class="text-secondary fs-9 text-truncate mt-1" style="max-width: 240px;" title="<?= htmlspecialchars($lr['reason']) ?>">
+                                                    "<?= htmlspecialchars($lr['reason']) ?>"
+                                                </div>
+                                            </td>
+                                            <td class="text-end">
+                                                <a href="<?= base_url('director-requests.php') ?>" class="btn btn-sm btn-danger">Review</a>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Global JDR Queue Read-Only Mirror -->
+            <div class="col-lg-7">
+                <div class="card border-0 shadow-sm rounded-3 h-100">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h6 class="fw-bold mb-0 text-dark">
+                            <i class="bi bi-patch-check-fill text-warning me-2"></i>JDR Approval Queue Snapshot (View-Only)
+                        </h6>
+                        <a href="<?= base_url('hod-reviews.php') ?>" class="btn btn-sm btn-outline-primary">Full Queue</a>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-arms align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Department</th>
+                                    <th>Officer / Module</th>
+                                    <th>Status</th>
+                                    <th class="text-end">View</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php if (empty($directorJdrQueue)): ?>
+                                    <tr><td colspan="4" class="text-center py-4 text-muted small">No submissions have reached JDR review for this year yet.</td></tr>
+                                <?php else: ?>
+                                    <?php foreach ($directorJdrQueue as $dq): ?>
+                                        <?php $dqMeta = get_submission_status_meta($dq['status']); ?>
+                                        <tr>
+                                            <td class="small fw-semibold text-dark"><?= htmlspecialchars($dq['dept_name'] ?: '—') ?></td>
+                                            <td>
+                                                <div class="small fw-semibold text-dark"><?= htmlspecialchars($dq['user_name']) ?></div>
+                                                <div class="fs-9 text-muted"><?= htmlspecialchars($dq['module_name']) ?></div>
+                                            </td>
+                                            <td><span class="badge <?= $dqMeta['badge'] ?> fs-9"><?= $dqMeta['label'] ?></span></td>
+                                            <td class="text-end">
+                                                <a href="<?= base_url('submission-details.php?id=' . (int)$dq['id']) ?>" class="btn btn-sm btn-outline-secondary">View</a>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Where Submissions Are Pending Preview -->
+        <?php
+            $dirPendingRows = array_values(array_filter(
+                $pendingGaps['rows'],
+                static fn($r) => in_array($r['status_key'], ['not_started', 'draft', 'returned', 'pending_hod', 'pending_jdr'], true)
+            ));
+            $dirPendingPreview = array_slice($dirPendingRows, 0, 10);
+        ?>
+        <div class="card border-0 shadow-sm rounded-3">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-exclamation-circle-fill text-warning me-2"></i>Where Submissions Are Pending (<?= count($dirPendingRows) ?>)
+                </h6>
+                <a href="<?= base_url('pending-submissions.php') ?>" class="btn btn-sm btn-outline-secondary">View All <?= count($dirPendingRows) ?></a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-arms align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Department</th>
+                            <th>Module / Sub-Module</th>
+                            <th>Responsible Officer(s)</th>
+                            <th>Pending Stage</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php if (empty($dirPendingPreview)): ?>
+                            <tr><td colspan="4" class="text-center py-4 text-success small fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>All assigned department modules are JDR approved!</td></tr>
+                        <?php else: ?>
+                            <?php foreach ($dirPendingPreview as $pr): ?>
+                                <?php
+                                    $stageMap = [
+                                        'not_started' => ['bg-danger-subtle text-danger border-danger', 'Not Started'],
+                                        'draft'       => ['bg-warning-subtle text-warning-emphasis border-warning', 'Saved as Draft'],
+                                        'returned'    => ['bg-danger-subtle text-danger border-danger', 'Returned / Reopened'],
+                                        'pending_hod' => ['bg-info-subtle text-info-emphasis border-info', 'Pending HOD Review'],
+                                        'pending_jdr' => ['bg-primary-subtle text-primary border-primary', 'Pending JDR Approval'],
+                                    ];
+                                    [$sCls, $sLbl] = $stageMap[$pr['status_key']] ?? ['bg-light text-dark', $pr['status_key']];
+                                ?>
+                                <tr>
+                                    <td class="fw-semibold text-dark small"><?= htmlspecialchars($pr['dept_name']) ?></td>
+                                    <td>
+                                        <?php if (!empty($pr['parent_name'])): ?>
+                                            <div class="text-muted fs-9 fw-semibold"><?= htmlspecialchars($pr['parent_name']) ?></div>
+                                        <?php endif; ?>
+                                        <div class="small fw-semibold text-dark"><?= htmlspecialchars($pr['module_name']) ?></div>
+                                    </td>
+                                    <td class="small text-muted">
+                                        <?php if (!empty($pr['submission']['user_name'])): ?>
+                                            <?= htmlspecialchars($pr['submission']['user_name']) ?>
+                                        <?php elseif (!empty($pr['officer_names'])): ?>
+                                            <?= htmlspecialchars(implode(', ', $pr['officer_names'])) ?>
+                                        <?php else: ?>
+                                            <span class="fst-italic">No officer registered</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <span class="badge <?= $sCls ?> border border-opacity-25 fs-9"><?= $sLbl ?></span>
+                                        <?php if (!empty($pr['has_pending_req'])): ?>
+                                            <span class="badge bg-danger text-white fs-9 ms-1">Late Req</span>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
             </div>
         </div>
 

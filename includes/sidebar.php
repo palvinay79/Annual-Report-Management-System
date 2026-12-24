@@ -9,6 +9,7 @@ require_once __DIR__ . '/functions.php';
 
 $user = get_current_user_data();
 $isAdmin = is_admin();
+$isDirector = is_director();
 $isJdr = is_jdr();
 $isHod = is_hod();
 $isJdrDeptUser = $user ? is_jdr_department(
@@ -31,7 +32,8 @@ $jdrPendingCount = 0;
 $adminSubmissionsCount = 0;
 $adminJdrApprovedCount = 0;
 $adminReviewQueueCount = 0;
-if ($user && !$isAdmin && !$isJdr && !$isHodReviewer) {
+$pendingLateReqCount = 0;
+if ($user && !$isAdmin && !$isDirector && !$isJdr && !$isHodReviewer) {
     $sidebarMyModules = get_user_assigned_modules((int)$user['id']);
 } elseif ($user && $isJdr) {
     $activeYr = get_current_annual_year();
@@ -42,16 +44,19 @@ if ($user && !$isAdmin && !$isJdr && !$isHodReviewer) {
         $activeYr = get_current_annual_year();
         $hodPendingCount = get_hod_pending_count($deptId, $activeYr ? (int)$activeYr['id'] : 0);
     }
-} elseif ($user && $isAdmin) {
+} elseif ($user && ($isAdmin || $isDirector)) {
     try {
         $dbSb = getDb();
         if ($dbSb) {
             $pendingUsersCount = (int)$dbSb->query("SELECT COUNT(*) FROM users WHERE approval_status = 'pending'")->fetchColumn();
+            $pendingLateReqCount = get_pending_late_requests_count();
             $activeYr = get_current_annual_year();
             $activeYrId = $activeYr ? (int)$activeYr['id'] : 0;
-            $unseenInfo = get_admin_unseen_submissions_info((int)$user['id'], $activeYrId);
-            $adminSubmissionsCount = (int)$unseenInfo['total'];
-            $adminJdrApprovedCount = (int)$unseenInfo['jdr_approved'];
+            if ($isAdmin) {
+                $unseenInfo = get_admin_unseen_submissions_info((int)$user['id'], $activeYrId);
+                $adminSubmissionsCount = (int)$unseenInfo['total'];
+                $adminJdrApprovedCount = (int)$unseenInfo['jdr_approved'];
+            }
             if ($activeYrId > 0) {
                 $stmtRevCnt = $dbSb->prepare("SELECT COUNT(*) FROM form_submissions WHERE annual_year_id = :yid AND status IN ('pending_hod', 'submitted', 'forwarded_to_jdr')");
                 $stmtRevCnt->execute([':yid' => $activeYrId]);
@@ -62,6 +67,7 @@ if ($user && !$isAdmin && !$isJdr && !$isHodReviewer) {
         }
     } catch (Throwable $e) {
         $pendingUsersCount = 0;
+        $pendingLateReqCount = 0;
         $adminSubmissionsCount = 0;
         $adminJdrApprovedCount = 0;
         $adminReviewQueueCount = 0;
@@ -81,7 +87,7 @@ if (!empty($user['full_name'])) {
     <!-- Profile Header inside Sidebar -->
     <a href="<?= base_url('profile.php') ?>" class="arms-sidebar-profile text-decoration-none d-block" title="Edit My Profile">
         <div class="d-flex align-items-center gap-2">
-            <div class="arms-avatar <?= $isAdmin ? 'bg-danger bg-opacity-25 text-danger border border-danger border-opacity-25' : ($isJdr ? 'bg-warning bg-opacity-25 text-warning border border-warning border-opacity-25' : ($isHod ? 'bg-info bg-opacity-25 text-info border border-info border-opacity-25' : 'bg-primary bg-opacity-25 text-info border border-primary border-opacity-25')) ?>">
+            <div class="arms-avatar <?= $isAdmin ? 'bg-danger bg-opacity-25 text-danger border border-danger border-opacity-25' : ($isDirector ? 'bg-light bg-opacity-25 text-white border border-light border-opacity-25' : ($isJdr ? 'bg-warning bg-opacity-25 text-warning border border-warning border-opacity-25' : ($isHod ? 'bg-info bg-opacity-25 text-info border border-info border-opacity-25' : 'bg-primary bg-opacity-25 text-info border border-primary border-opacity-25'))) ?>">
                 <?= htmlspecialchars($sbInitials) ?>
             </div>
             <div style="min-width: 0; flex: 1;">
@@ -89,6 +95,8 @@ if (!empty($user['full_name'])) {
                 <div class="fs-9 text-truncate">
                     <?php if ($isAdmin): ?>
                         <span class="text-danger-emphasis fw-semibold">Administrator</span>
+                    <?php elseif ($isDirector): ?>
+                        <span class="text-light fw-semibold">Director (Oversight)</span>
                     <?php elseif ($isJdr): ?>
                         <span class="text-warning fw-semibold">JDR Incharge</span>
                     <?php elseif ($isHod): ?>
@@ -106,7 +114,7 @@ if (!empty($user['full_name'])) {
         <li class="nav-item">
             <a href="<?= base_url('dashboard.php') ?>" class="nav-link <?= is_active('dashboard.php', $path) ?>">
                 <i class="bi bi-grid-1x2-fill"></i>
-                <span class="sidebar-link-text"><?= $isAdmin ? 'Admin Dashboard' : ($isJdr ? 'JDR Dashboard' : ($isHod ? 'HOD / Incharge Dashboard' : 'My Dashboard')) ?></span>
+                <span class="sidebar-link-text"><?= $isAdmin ? 'Admin Dashboard' : ($isDirector ? 'Director Dashboard' : ($isJdr ? 'JDR Dashboard' : ($isHod ? 'HOD / Incharge Dashboard' : 'My Dashboard'))) ?></span>
             </a>
         </li>
         <li class="nav-item">
@@ -170,10 +178,103 @@ if (!empty($user['full_name'])) {
                 </a>
             </li>
             <li class="nav-item">
+                <a href="<?= base_url('pending-submissions.php') ?>" class="nav-link <?= is_active('pending-submissions.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-hourglass-split"></i>
+                    <span class="sidebar-link-text">Pending Submissions</span>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('director-requests.php') ?>" class="nav-link <?= is_active('director-requests.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-shield-check"></i>
+                    <span class="sidebar-link-text">Late Requests</span>
+                    <?php if ($pendingLateReqCount > 0): ?>
+                        <span class="badge bg-danger text-white ms-auto fs-9"><?= $pendingLateReqCount ?></span>
+                    <?php endif; ?>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('settings.php') ?>" class="nav-link <?= is_active('settings.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-gear-fill"></i>
+                    <span class="sidebar-link-text">Settings &amp; Deadline</span>
+                </a>
+            </li>
+            <li class="nav-item">
                 <a href="<?= base_url('clear-submissions.php') ?>" class="nav-link <?= is_active('clear-submissions.php', $path) ? 'active' : '' ?>" title="Temporary testing tool to clear form submissions">
                     <i class="bi bi-trash3-fill text-danger"></i>
                     <span class="sidebar-link-text">Clear Submissions</span>
                     <span class="badge bg-danger bg-opacity-25 text-danger-emphasis border border-danger border-opacity-25 ms-auto fs-9">Temp</span>
+                </a>
+            </li>
+        <?php elseif ($isDirector): ?>
+            <li class="nav-heading">Director Oversight</li>
+            <li class="nav-item">
+                <a href="<?= base_url('pending-submissions.php') ?>" class="nav-link <?= is_active('pending-submissions.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-hourglass-split"></i>
+                    <span class="sidebar-link-text">Pending Submissions</span>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('director-requests.php') ?>" class="nav-link <?= is_active('director-requests.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-unlock-fill"></i>
+                    <span class="sidebar-link-text">Late Requests</span>
+                    <?php if ($pendingLateReqCount > 0): ?>
+                        <span class="badge bg-danger text-white ms-auto fs-9"><?= $pendingLateReqCount ?></span>
+                    <?php endif; ?>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('hod-reviews.php') ?>" class="nav-link <?= is_active('hod-reviews.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-clipboard2-check-fill"></i>
+                    <span class="sidebar-link-text">Review Queue</span>
+                    <?php if ($adminReviewQueueCount > 0): ?>
+                        <span class="badge bg-warning text-dark ms-auto fs-9"><?= $adminReviewQueueCount ?></span>
+                    <?php endif; ?>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('module-submissions.php') ?>" class="nav-link <?= (is_active('module-submissions.php', $path) || is_active('submission-details.php', $path)) ? 'active' : '' ?>">
+                    <i class="bi bi-inbox-fill"></i>
+                    <span class="sidebar-link-text">Form Submissions</span>
+                </a>
+            </li>
+            <li class="nav-heading">Directory (View-Only)</li>
+            <li class="nav-item">
+                <a href="<?= base_url('users.php') ?>" class="nav-link <?= is_active('users.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-people-fill"></i>
+                    <span class="sidebar-link-text">Users Directory</span>
+                    <?php if ($pendingUsersCount > 0): ?>
+                        <span class="badge bg-warning text-dark ms-auto fs-9"><?= $pendingUsersCount ?></span>
+                    <?php endif; ?>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('departments.php') ?>" class="nav-link <?= is_active('departments.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-buildings-fill"></i>
+                    <span class="sidebar-link-text">Departments</span>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('annual-years.php') ?>" class="nav-link <?= is_active('annual-years.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-calendar-range-fill"></i>
+                    <span class="sidebar-link-text">Annual Years</span>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('modules.php') ?>" class="nav-link <?= is_active('modules.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-boxes"></i>
+                    <span class="sidebar-link-text">Modules &amp; Reports</span>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('assignments.php') ?>" class="nav-link <?= is_active('assignments.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-building-check"></i>
+                    <span class="sidebar-link-text">Module Assignments</span>
+                </a>
+            </li>
+            <li class="nav-item">
+                <a href="<?= base_url('settings.php') ?>" class="nav-link <?= is_active('settings.php', $path) ? 'active' : '' ?>">
+                    <i class="bi bi-calendar-event-fill"></i>
+                    <span class="sidebar-link-text">Deadline Settings</span>
                 </a>
             </li>
         <?php elseif ($isJdr): ?>
@@ -342,7 +443,7 @@ if (!empty($user['full_name'])) {
         <div class="d-flex justify-content-between align-items-center">
             <span class="text-light fw-semibold">ARMS v<?= APP_VERSION ?></span>
             <span class="badge bg-secondary bg-opacity-25 text-light border border-secondary border-opacity-25 fs-9">
-                <?= $isAdmin ? 'Admin' : ($isJdr ? 'JDR Incharge' : ($isHod ? 'HOD / Incharge' : 'Nodal Officer')) ?>
+                <?= $isAdmin ? 'Admin' : ($isDirector ? 'Director' : ($isJdr ? 'JDR Incharge' : ($isHod ? 'HOD / Incharge' : 'Nodal Officer'))) ?>
             </span>
         </div>
     </div>

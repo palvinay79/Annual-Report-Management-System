@@ -55,6 +55,7 @@ function getDb(): ?PDO {
             ensureDynamicFormsSchema($pdo, 'mysql');
             ensureAnnualYearsSchema($pdo, 'mysql');
             ensureWorkflowAndCalendarSchema($pdo, 'mysql');
+            ensureDirectorAndDeadlineSchema($pdo, 'mysql');
             return $pdo;
         } catch (Throwable $e) {
             $mysqlError = $e->getMessage();
@@ -71,6 +72,7 @@ function getDb(): ?PDO {
                     ensureDynamicFormsSchema($pdo, 'mysql');
                     ensureAnnualYearsSchema($pdo, 'mysql');
                     ensureWorkflowAndCalendarSchema($pdo, 'mysql');
+                    ensureDirectorAndDeadlineSchema($pdo, 'mysql');
                     return $pdo;
                 } catch (Throwable $e2) {
                     // ignore secondary host try
@@ -112,6 +114,7 @@ function getDb(): ?PDO {
         ensureDynamicFormsSchema($pdo, 'sqlite');
         ensureAnnualYearsSchema($pdo, 'sqlite');
         ensureWorkflowAndCalendarSchema($pdo, 'sqlite');
+        ensureDirectorAndDeadlineSchema($pdo, 'sqlite');
         return $pdo;
     } catch (Throwable $e) {
         $sqliteError = $e->getMessage();
@@ -249,6 +252,75 @@ function set_app_setting(PDO $pdo, string $key, string $value): void {
         }
     } catch (Throwable $e) {
         error_log("Set App Setting Notice: " . $e->getMessage());
+    }
+}
+
+/**
+ * Non-destructive migration for the Director role (single account, read-only oversight)
+ * and the late_submission_requests table (post-deadline extension approvals).
+ */
+function ensureDirectorAndDeadlineSchema(PDO $pdo, string $driver): void {
+    try {
+        if ($driver === 'mysql') {
+            if (get_app_setting($pdo, 'users_role_director_v1') !== '1') {
+                $col = $pdo->query("SHOW COLUMNS FROM users LIKE 'role'")->fetch();
+                $type = strtolower((string)($col['Type'] ?? ''));
+                if ($type !== '' && strpos($type, "'director'") === false) {
+                    $pdo->exec("ALTER TABLE users MODIFY COLUMN role ENUM('ADMIN','DIRECTOR','JDR','HOD','NODAL_OFFICER','USER') NOT NULL DEFAULT 'NODAL_OFFICER'");
+                }
+                set_app_setting($pdo, 'users_role_director_v1', '1');
+            }
+
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS late_submission_requests (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                department_id INT UNSIGNED NULL,
+                module_id INT UNSIGNED NOT NULL,
+                annual_year_id INT UNSIGNED NOT NULL,
+                reason TEXT NOT NULL,
+                status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+                extended_until DATE NULL,
+                director_id INT UNSIGNED NULL,
+                director_remarks TEXT NULL,
+                created_at DATETIME NOT NULL,
+                reviewed_at DATETIME NULL,
+                INDEX idx_lsr_lookup (user_id, module_id, annual_year_id),
+                INDEX idx_lsr_status (status),
+                CONSTRAINT fk_lsr_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                CONSTRAINT fk_lsr_dept FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
+                CONSTRAINT fk_lsr_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+                CONSTRAINT fk_lsr_year FOREIGN KEY (annual_year_id) REFERENCES annual_years(id) ON DELETE CASCADE,
+                CONSTRAINT fk_lsr_director FOREIGN KEY (director_id) REFERENCES users(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            ");
+        } else {
+            $pdo->exec("
+            CREATE TABLE IF NOT EXISTS late_submission_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                department_id INTEGER NULL,
+                module_id INTEGER NOT NULL,
+                annual_year_id INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                extended_until DATE NULL,
+                director_id INTEGER NULL,
+                director_remarks TEXT NULL,
+                created_at DATETIME NOT NULL,
+                reviewed_at DATETIME NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
+                FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+                FOREIGN KEY (annual_year_id) REFERENCES annual_years(id) ON DELETE CASCADE,
+                FOREIGN KEY (director_id) REFERENCES users(id) ON DELETE SET NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_lsr_lookup ON late_submission_requests (user_id, module_id, annual_year_id);
+            CREATE INDEX IF NOT EXISTS idx_lsr_status ON late_submission_requests (status);
+            ");
+        }
+    } catch (Throwable $e) {
+        error_log("Director/Deadline Migration Notice: " . $e->getMessage());
     }
 }
 

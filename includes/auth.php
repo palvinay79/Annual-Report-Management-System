@@ -23,6 +23,8 @@ function get_role_label(string $role): string {
     switch ($role) {
         case ROLE_ADMIN:
             return 'Admin (Administrator)';
+        case ROLE_DIRECTOR:
+            return 'Director';
         case ROLE_JDR:
             return 'JDR Incharge';
         case ROLE_HOD:
@@ -36,6 +38,10 @@ function get_role_label(string $role): string {
 
 function is_admin(): bool {
     return is_logged_in() && ($_SESSION['user_role'] ?? '') === ROLE_ADMIN;
+}
+
+function is_director(): bool {
+    return is_logged_in() && ($_SESSION['user_role'] ?? '') === ROLE_DIRECTOR;
 }
 
 function is_jdr(): bool {
@@ -150,6 +156,22 @@ function require_admin(): void {
     }
 }
 
+function require_admin_or_director(): void {
+    require_login();
+    if (!is_admin() && !is_director()) {
+        http_response_code(403);
+        include __DIR__ . '/header.php';
+        echo '<div class="container py-5"><div class="alert alert-danger shadow-sm">
+                <h4 class="alert-heading"><i class="bi bi-shield-lock-fill me-2"></i>Access Restricted</h4>
+                <p>Only the System Administrator or Director can view this section.</p>
+                <hr>
+                <a href="' . base_url('dashboard.php') . '" class="btn btn-primary"><i class="bi bi-arrow-left me-1"></i>Return to Dashboard</a>
+              </div></div>';
+        include __DIR__ . '/footer.php';
+        exit;
+    }
+}
+
 function require_jdr_or_admin(): void {
     require_login();
     if (!is_admin() && !is_jdr()) {
@@ -168,12 +190,12 @@ function require_jdr_or_admin(): void {
 
 function require_reviewer(): void {
     require_login();
-    if (!is_admin() && !is_jdr() && !is_hod()) {
+    if (!is_admin() && !is_director() && !is_jdr() && !is_hod()) {
         http_response_code(403);
         include __DIR__ . '/header.php';
         echo '<div class="container py-5"><div class="alert alert-danger shadow-sm">
                 <h4 class="alert-heading"><i class="bi bi-shield-lock-fill me-2"></i>Access Restricted</h4>
-                <p>Only a Department HOD / Incharge, JDR Incharge, or System Administrator can access the review panel.</p>
+                <p>Only a Department HOD / Incharge, JDR Incharge, Director, or System Administrator can access the review panel.</p>
                 <hr>
                 <a href="' . base_url('dashboard.php') . '" class="btn btn-primary"><i class="bi bi-arrow-left me-1"></i>Return to Dashboard</a>
               </div></div>';

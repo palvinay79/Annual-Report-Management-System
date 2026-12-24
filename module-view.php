@@ -29,7 +29,7 @@ $isJdrDeptUser = is_jdr_department(
 
 // Standard HOD / Incharge and JDR Incharge review submissions rather than filling forms directly.
 // Exception: HOD / Incharge of a department reporting directly to JDR fills & submits directly to JDR.
-if ((is_jdr() || (is_hod() && !$isJdrDeptUser)) && !$isPreview) {
+if ((is_jdr() || is_director() || (is_hod() && !$isJdrDeptUser)) && !$isPreview) {
     redirect('hod-reviews.php?module_id=' . $moduleId);
 }
 
@@ -173,13 +173,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
 }
 
+// Handle Request to Director Approval for Late Submission (Current Annual Year, Past Deadline)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'request_director_approval') {
+    if ($isPreview) {
+        redirect("module-view.php?module_id={$moduleId}&preview=1");
+    }
+    if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
+        $validationErrors[] = 'Security session expired. Please refresh and try again.';
+    } elseif (!$currentYear || !$isCurrentYearSelected) {
+        $validationErrors[] = 'Late submission requests can only be submitted for the active Annual Reporting Year.';
+    } else {
+        $dlCheck = is_module_locked_by_deadline($db, (int)$user['id'], $moduleId, $selectedYearId, $userSubmission ?: null);
+        $reason = trim((string)($_POST['reason'] ?? ''));
+        if (!$dlCheck['locked']) {
+            redirect("module-view.php?module_id={$moduleId}&year_id={$selectedYearId}&msg=" . urlencode('This module is already unlocked for submission.'));
+        } elseif ($dlCheck['request'] && ($dlCheck['request']['status'] ?? '') === 'pending') {
+            $validationErrors[] = 'You already have a pending request awaiting Director review for this module.';
+        } elseif ($reason === '') {
+            $validationErrors[] = 'Please explain the reason why you missed the deadline before submitting your request to the Director.';
+        } elseif (strlen($reason) > 2000) {
+            $validationErrors[] = 'Reason must be under 2,000 characters.';
+        } else {
+            $stmtInsReq = $db->prepare("
+                INSERT INTO late_submission_requests (user_id, department_id, module_id, annual_year_id, reason, status, created_at)
+                VALUES (:uid, :did, :mid, :yid, :reason, 'pending', :created_at)
+            ");
+            $stmtInsReq->execute([
+                ':uid'        => (int)$user['id'],
+                ':did'        => !empty($user['department_id']) ? (int)$user['department_id'] : null,
+                ':mid'        => $moduleId,
+                ':yid'        => $selectedYearId,
+                ':reason'     => $reason,
+                ':created_at' => date('Y-m-d H:i:s'),
+            ]);
+            redirect("module-view.php?module_id={$moduleId}&year_id={$selectedYearId}&msg=" . urlencode('Your request has been sent to the Director for approval. You will be able to edit and submit once approved.'));
+        }
+    }
+}
+
+// Evaluate global submission deadline lock
+$deadlineLock = (!$isPreview && $isCurrentYearSelected)
+    ? is_module_locked_by_deadline($db, (int)$user['id'], $moduleId, $selectedYearId, $userSubmission ?: null)
+    : ['locked' => false, 'deadline' => null, 'approved' => false, 'request' => null, 'extension_expired' => false];
+
 // Determine whether form is read-only for this user
-// Previous annual years are ALWAYS strictly read-only (never editable).
+// Previous annual years and deadline-locked modules are strictly read-only.
 $isLockedReadOnly = false;
 if (!$isPreview) {
     if (!$isCurrentYearSelected) {
         $isLockedReadOnly = true;
     } elseif ($userSubmission && in_array($userSubmission['status'], ['pending_hod', 'forwarded_to_jdr', 'jdr_approved', 'submitted'], true) && (int)$userSubmission['is_editable'] === 0) {
+        $isLockedReadOnly = true;
+    } elseif ($deadlineLock['locked']) {
         $isLockedReadOnly = true;
     }
 }
@@ -441,6 +486,91 @@ include __DIR__ . '/includes/header.php';
 
     <div class="row justify-content-center">
         <div class="col-lg-10 col-xl-9">
+            <?php if (!$isPreview && $deadlineLock['locked']): ?>
+                <?php $lateReq = $deadlineLock['request'] ?? null; ?>
+                <div class="card border-0 shadow-sm rounded-3 mb-4 border-start border-4 border-danger">
+                    <div class="card-header bg-danger-subtle text-danger-emphasis py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="fw-bold d-flex align-items-center gap-2">
+                            <i class="bi bi-lock-fill fs-5"></i>
+                            <span>Module Locked &mdash; Submission Deadline Passed (<?= htmlspecialchars(format_date($deadlineLock['deadline'])) ?>)</span>
+                        </div>
+                        <span class="badge bg-danger text-white">Director Approval Required</span>
+                    </div>
+                    <div class="card-body p-4">
+                        <p class="text-dark mb-3">
+                            <?php if (!empty($deadlineLock['extension_expired'])): ?>
+                                Your previous Director-approved extension deadline (<strong><?= htmlspecialchars(format_date($lateReq['extended_until'] ?? '')) ?></strong>) has expired. To edit or submit this module, please submit a new request to the Director with your reason.
+                            <?php else: ?>
+                                The report submission deadline has passed and this module form is locked for editing and submission. Please submit a <strong>Request to Director</strong> explaining why you failed to submit on time so the Director can review and enable editing.
+                            <?php endif; ?>
+                        </p>
+
+                        <?php if ($lateReq && ($lateReq['status'] ?? '') === 'pending'): ?>
+                            <div class="alert alert-warning border-warning mb-0">
+                                <div class="fw-bold text-dark mb-1">
+                                    <i class="bi bi-hourglass-split me-1"></i>Request Pending Director Review
+                                </div>
+                                <div class="small text-secondary mb-2">
+                                    Submitted on <strong><?= htmlspecialchars(format_datetime($lateReq['created_at'] ?? '')) ?></strong>. Editing will unlock automatically once the Director approves your request.
+                                </div>
+                                <div class="p-2 px-3 bg-white rounded border small text-dark">
+                                    <span class="text-muted fw-semibold">Your Reason:</span> <?= nl2br(htmlspecialchars($lateReq['reason'] ?? '')) ?>
+                                </div>
+                            </div>
+                        <?php else: ?>
+                            <?php if ($lateReq && ($lateReq['status'] ?? '') === 'rejected'): ?>
+                                <div class="alert alert-danger border-danger mb-3">
+                                    <div class="fw-bold mb-1">
+                                        <i class="bi bi-x-circle-fill me-1"></i>Previous Request Rejected by Director
+                                        <?php if (!empty($lateReq['reviewed_at'])): ?>
+                                            <span class="fw-normal small text-muted">(<?= htmlspecialchars(format_datetime($lateReq['reviewed_at'])) ?>)</span>
+                                        <?php endif; ?>
+                                    </div>
+                                    <?php if (!empty($lateReq['director_remarks'])): ?>
+                                        <div class="small text-dark bg-white rounded border p-2 px-3 mt-1">
+                                            <strong>Director Remarks:</strong> <?= nl2br(htmlspecialchars($lateReq['director_remarks'])) ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+
+                            <form action="<?= base_url('module-view.php?module_id=' . $moduleId . ($selectedYearId ? '&year_id=' . $selectedYearId : '')) ?>" method="POST">
+                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken) ?>">
+                                <input type="hidden" name="action" value="request_director_approval">
+                                <div class="mb-3">
+                                    <label for="director-request-reason" class="form-label fw-semibold text-dark">
+                                        Reason for Late Submission <span class="text-danger">*</span>
+                                    </label>
+                                    <textarea class="form-control" id="director-request-reason" name="reason" rows="3" maxlength="2000" required placeholder="Explain why you could not complete or submit this module report before the deadline..."></textarea>
+                                    <div class="form-text">Your request and reason will be sent directly to the Director for approval to enable editing.</div>
+                                </div>
+                                <button type="submit" class="btn btn-danger fw-semibold px-4">
+                                    <i class="bi bi-send-fill me-1"></i> Request Director Approval to Enable Edit
+                                </button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            <?php elseif (!$isPreview && !empty($deadlineLock['approved'])): ?>
+                <?php $appReq = $deadlineLock['request'] ?? null; ?>
+                <div class="alert alert-success border-success shadow-sm mb-4">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="fw-bold">
+                            <i class="bi bi-unlock-fill me-2"></i>Director Approved Late Submission &mdash; Editing Enabled
+                        </div>
+                        <?php if (!empty($appReq['extended_until'])): ?>
+                            <span class="badge bg-success text-white">Extended Until: <?= htmlspecialchars(format_date($appReq['extended_until'])) ?></span>
+                        <?php endif; ?>
+                    </div>
+                    <div class="small text-dark mt-1">
+                        The Director has approved your request to submit past the deadline (<?= htmlspecialchars(format_date($deadlineLock['deadline'])) ?>).
+                        <?php if (!empty($appReq['director_remarks'])): ?>
+                            <div class="mt-1 p-2 bg-white rounded border"><strong>Director Remarks:</strong> <?= nl2br(htmlspecialchars($appReq['director_remarks'])) ?></div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            <?php endif; ?>
+
             <?php if (!$isPreview && !$isCurrentYearSelected && !$userSubmission): ?>
                 <!-- ================= PREVIOUS YEAR WITH NO SUBMISSION (READ-ONLY EMPTY STATE) ================= -->
                 <div class="card border-0 shadow-sm rounded-3 text-center py-5">
@@ -479,7 +609,7 @@ include __DIR__ . '/includes/header.php';
                 </div>
 
             <?php elseif ($isLockedReadOnly): ?>
-                <!-- ================= READ-ONLY SUBMITTED / PREVIOUS YEAR RESPONSE VIEW ================= -->
+                <!-- ================= READ-ONLY SUBMITTED / PREVIOUS YEAR / DEADLINE-LOCKED RESPONSE VIEW ================= -->
                 <div class="card border-0 shadow-sm rounded-3">
                     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div>

@@ -23,7 +23,7 @@ if ($currentUser && !empty($currentUser['full_name'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= htmlspecialchars(get_csrf_token()) ?>">
-    <title><?= APP_NAME ?> - <?= $currentUser ? (is_admin() ? 'Admin Portal' : (is_jdr() ? 'JDR Incharge Portal' : (is_hod() ? 'HOD / Incharge Portal' : 'Nodal Officer Portal'))) : 'Portal' ?></title>
+    <title><?= APP_NAME ?> - <?= $currentUser ? (is_admin() ? 'Admin Portal' : (is_director() ? 'Director Portal' : (is_jdr() ? 'JDR Incharge Portal' : (is_hod() ? 'HOD / Incharge Portal' : 'Nodal Officer Portal')))) : 'Portal' ?></title>
     <!-- Bootstrap 5 CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <!-- Bootstrap Icons -->
@@ -49,6 +49,8 @@ if ($currentUser && !empty($currentUser['full_name'])) {
                 <span class="d-inline d-sm-none"><?= APP_SHORT_NAME ?></span>
                 <?php if ($currentUser && is_admin()): ?>
                     <span class="badge bg-danger-subtle text-danger border border-danger border-opacity-25 ms-2 fs-9 text-uppercase">Admin</span>
+                <?php elseif ($currentUser && is_director()): ?>
+                    <span class="badge bg-dark text-white ms-2 fs-9 text-uppercase">Director</span>
                 <?php elseif ($currentUser && is_jdr()): ?>
                     <span class="badge arms-badge-jdr ms-2 fs-9 text-uppercase">JDR Incharge</span>
                 <?php elseif ($currentUser && is_hod()): ?>
@@ -75,13 +77,13 @@ if ($currentUser && !empty($currentUser['full_name'])) {
 
                 <!-- User Chip (Links to My Profile) -->
                 <a href="<?= base_url('profile.php') ?>" class="d-none d-md-flex align-items-center gap-2 ps-2 border-start text-decoration-none" title="My Profile">
-                    <div class="arms-avatar <?= is_admin() ? 'bg-danger-subtle text-danger' : (is_jdr() ? 'bg-warning-subtle text-warning-emphasis' : (is_hod() ? 'bg-info-subtle text-info-emphasis' : 'bg-primary-subtle text-primary')) ?>">
+                    <div class="arms-avatar <?= is_admin() ? 'bg-danger-subtle text-danger' : (is_director() ? 'bg-dark text-white' : (is_jdr() ? 'bg-warning-subtle text-warning-emphasis' : (is_hod() ? 'bg-info-subtle text-info-emphasis' : 'bg-primary-subtle text-primary'))) ?>">
                         <?= htmlspecialchars($initials) ?>
                     </div>
                     <div class="lh-sm">
                         <div class="fw-semibold text-dark fs-8"><?= htmlspecialchars($currentUser['full_name']) ?></div>
                         <div class="text-muted fs-9">
-                            <?= is_admin() ? 'Administrator' : (is_jdr() ? 'JDR Incharge' : (is_hod() ? 'HOD / Incharge' : 'Nodal Officer')) ?>
+                            <?= is_admin() ? 'Administrator' : (is_director() ? 'Director' : (is_jdr() ? 'JDR Incharge' : (is_hod() ? 'HOD / Incharge' : 'Nodal Officer'))) ?>
                         </div>
                     </div>
                 </a>
@@ -113,3 +115,58 @@ if ($currentUser && !empty($currentUser['full_name'])) {
     <?php include __DIR__ . '/sidebar.php'; ?>
 <?php endif; ?>
 <main class="arms-main flex-grow-1">
+<?php
+if ($currentUser && (is_nodal_officer() || is_hod())) {
+    $bannerDeadline = get_submission_deadline();
+    if ($bannerDeadline) {
+        $bannerPassed = is_submission_deadline_passed($bannerDeadline);
+        $bannerDays   = get_days_until_deadline($bannerDeadline);
+        $bannerNote   = get_submission_deadline_note();
+        $bannerFmt    = format_date($bannerDeadline);
+        if ($bannerPassed) {
+            $daysBadge = '<span class="badge bg-danger text-white ms-1">Deadline Passed</span>';
+            $bannerCls = 'alert-danger border-danger';
+            $bannerIcon = 'bi-lock-fill text-danger';
+        } elseif ($bannerDays === 0) {
+            $daysBadge = '<span class="badge bg-warning text-dark ms-1">Due Today</span>';
+            $bannerCls = 'alert-warning border-warning';
+            $bannerIcon = 'bi-exclamation-triangle-fill text-warning-emphasis';
+        } elseif ($bannerDays !== null && $bannerDays <= 7) {
+            $daysBadge = '<span class="badge bg-warning text-dark ms-1">' . $bannerDays . ' day' . ($bannerDays === 1 ? '' : 's') . ' left</span>';
+            $bannerCls = 'alert-warning border-warning';
+            $bannerIcon = 'bi-calendar-event-fill text-warning-emphasis';
+        } else {
+            $daysBadge = ($bannerDays !== null)
+                ? '<span class="badge bg-primary text-white ms-1">' . $bannerDays . ' days left</span>'
+                : '';
+            $bannerCls = 'alert-info border-info';
+            $bannerIcon = 'bi-calendar-event-fill text-primary';
+        }
+        ?>
+        <div class="container-fluid pt-3 pb-0 no-print">
+            <div class="alert <?= $bannerCls ?> border-start border-4 shadow-sm mb-3 py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert" id="global-deadline-banner">
+                <div class="d-flex align-items-start gap-2">
+                    <i class="bi <?= $bannerIcon ?> fs-5 mt-1"></i>
+                    <div class="small">
+                        <?php if ($bannerPassed): ?>
+                            <strong class="text-danger">Submission Deadline Passed: <?= htmlspecialchars($bannerFmt) ?></strong> <?= $daysBadge ?>
+                            <div class="text-dark mt-1">
+                                After this deadline, unsubmitted and draft module forms are <strong>locked</strong>. To enable editing and submit, open the module and submit a <strong>Request to Director</strong> with your reason for approval.
+                            </div>
+                        <?php else: ?>
+                            <strong class="text-dark">Report Submission Deadline: <?= htmlspecialchars($bannerFmt) ?></strong> <?= $daysBadge ?>
+                            <div class="text-dark mt-1">
+                                Please complete and submit all assigned module reports on or before <strong><?= htmlspecialchars($bannerFmt) ?></strong>. After this date, modules will be locked and you will need to take <strong>Director approval</strong> to submit.
+                            </div>
+                        <?php endif; ?>
+                        <?php if ($bannerNote): ?>
+                            <div class="text-muted mt-1"><i class="bi bi-info-circle me-1"></i><?= htmlspecialchars($bannerNote) ?></div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <?php
+    }
+}
+?>

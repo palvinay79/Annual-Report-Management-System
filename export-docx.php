@@ -60,7 +60,7 @@ $fetchModuleBundles = static function (PDO $db, int $mid, int $yearFilter, strin
 };
 
 if ($mode === 'annual_report' || $mode === 'report') {
-    require_admin();
+    require_admin_or_director();
 
     $yearFilter = isset($_REQUEST['year_id']) ? (int)$_REQUEST['year_id'] : 0;
     $deptFilter = !empty($_REQUEST['department_id']) ? (int)$_REQUEST['department_id'] : 0;
@@ -249,8 +249,8 @@ if ($submissionId > 0) {
     $yearPart = !empty($sub['annual_year_label']) ? ('_' . preg_replace('/[^a-zA-Z0-9_-]+/', '_', $sub['annual_year_label'])) : '';
     $filename = format_submission_code((int)$sub['id']) . $yearPart . '_' . trim($safeUser, '_') . '.docx';
 } elseif (!empty($submissionIds) && is_array($submissionIds)) {
-    // Bulk selected submissions export (Admin only)
-    require_admin();
+    // Bulk selected submissions export (Admin or Director)
+    require_admin_or_director();
     $cleanIds = array_values(array_unique(array_filter(array_map('intval', $submissionIds), fn($id) => $id > 0)));
     if (empty($cleanIds)) {
         redirect('module-submissions.php' . ($moduleId ? '?module_id=' . $moduleId . '&error=' : '?error=') . urlencode('Please select at least one submission to export.'));
@@ -271,8 +271,8 @@ if ($submissionId > 0) {
     $safeMod = preg_replace('/[^a-zA-Z0-9_-]+/', '_', $bundles[0]['submission']['module_code'] ?? 'MODULE');
     $filename = $safeMod . '_Selected_Submissions_' . date('Ymd_His') . '.docx';
 } elseif ($exportAll && $moduleId > 0) {
-    // Export all submissions of a module (optionally filtered) (Admin only)
-    require_admin();
+    // Export all submissions of a module (optionally filtered) (Admin or Director)
+    require_admin_or_director();
 
     $stmtMod = $db->prepare("SELECT * FROM modules WHERE id = :id LIMIT 1");
     $stmtMod->execute([':id' => $moduleId]);

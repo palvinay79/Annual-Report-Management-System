@@ -729,6 +729,20 @@ function process_user_form_submission(
         ];
     }
 
+    // Enforce global submission deadline lock unless user holds an active Director approval
+    $deadlineCheck = is_module_locked_by_deadline($db, $userId, (int)$module['id'], $annualYearId, $existingSub ?: null);
+    if ($deadlineCheck['locked']) {
+        $extNote = !empty($deadlineCheck['extension_expired'])
+            ? ' Your previous Director extension has expired.'
+            : '';
+        return [
+            'ok'            => false,
+            'errors'        => ['The report submission deadline (' . format_date($deadlineCheck['deadline']) . ') has passed.' . $extNote . ' This module is locked until the Director approves your late submission request.'],
+            'submission_id' => $existingSub ? (int)$existingSub['id'] : null,
+            'status'        => $existingSub['status'] ?? 'draft',
+        ];
+    }
+
     // Fetch existing files so required file check recognizes previously uploaded files
     $existingFiles = [];
     if ($existingSub) {

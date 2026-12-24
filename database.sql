@@ -6,6 +6,7 @@
 
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS late_submission_requests;
 DROP TABLE IF EXISTS form_submission_files;
 DROP TABLE IF EXISTS form_submission_values;
 DROP TABLE IF EXISTS form_submissions;
@@ -52,10 +53,10 @@ CREATE TABLE departments (
     updated_at DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 3. Users Table (System Admin, JDR Incharge, HOD / Incharge, and Nodal Officers)
+-- 3. Users Table (System Admin, Director, JDR Incharge, HOD / Incharge, and Nodal Officers)
 CREATE TABLE users (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    role ENUM('ADMIN', 'JDR', 'HOD', 'NODAL_OFFICER', 'USER') NOT NULL DEFAULT 'NODAL_OFFICER',
+    role ENUM('ADMIN', 'DIRECTOR', 'JDR', 'HOD', 'NODAL_OFFICER', 'USER') NOT NULL DEFAULT 'NODAL_OFFICER',
     full_name VARCHAR(150) NOT NULL,
     email VARCHAR(150) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
@@ -203,6 +204,29 @@ CREATE TABLE form_submission_files (
     uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_fsf_submission FOREIGN KEY (submission_id) REFERENCES form_submissions(id) ON DELETE CASCADE,
     CONSTRAINT fk_fsf_field FOREIGN KEY (field_id) REFERENCES form_fields(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Late Submission Approval Requests (Post-Deadline Director Approval)
+CREATE TABLE late_submission_requests (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id INT UNSIGNED NOT NULL,
+    department_id INT UNSIGNED NULL,
+    module_id INT UNSIGNED NOT NULL,
+    annual_year_id INT UNSIGNED NOT NULL,
+    reason TEXT NOT NULL,
+    status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    extended_until DATE NULL,
+    director_id INT UNSIGNED NULL,
+    director_remarks TEXT NULL,
+    created_at DATETIME NOT NULL,
+    reviewed_at DATETIME NULL,
+    INDEX idx_lsr_lookup (user_id, module_id, annual_year_id),
+    INDEX idx_lsr_status (status),
+    CONSTRAINT fk_lsr_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_lsr_dept FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE SET NULL,
+    CONSTRAINT fk_lsr_module FOREIGN KEY (module_id) REFERENCES modules(id) ON DELETE CASCADE,
+    CONSTRAINT fk_lsr_year FOREIGN KEY (annual_year_id) REFERENCES annual_years(id) ON DELETE CASCADE,
+    CONSTRAINT fk_lsr_director FOREIGN KEY (director_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

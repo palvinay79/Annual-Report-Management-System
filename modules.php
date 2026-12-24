@@ -8,9 +8,11 @@ require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
 require_once __DIR__ . '/includes/form_helpers.php';
 
-require_admin();
+require_admin_or_director();
 $db = getDb();
 $user = get_current_user_data();
+$isAdmin = is_admin();
+$isDirector = is_director();
 $csrfToken = get_csrf_token();
 
 /**
@@ -36,8 +38,11 @@ function generate_unique_module_code(PDO $db, string $name): string {
     }
 }
 
-// Handle POST Actions (CSRF-Protected)
+// Handle POST Actions (CSRF-Protected, Admin Only)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    if (!$isAdmin) {
+        redirect('modules.php?error=' . urlencode('Director account has view-only access and cannot modify modules.'));
+    }
     if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
         redirect('modules.php?error=' . urlencode('Security validation failed. Please refresh and try again.'));
     }
@@ -207,12 +212,20 @@ include __DIR__ . '/includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-2 border-bottom gap-2">
         <div>
             <h2 class="fw-bold mb-1">Modules &amp; Sub-Modules</h2>
-            <p class="text-muted mb-0">Drag modules or sub-modules using the grip handle to set their serial order for the portal and exported Annual Report.</p>
+            <p class="text-muted mb-0">
+                <?= $isAdmin ? 'Drag modules or sub-modules using the grip handle to set their serial order for the portal and exported Annual Report.' : 'View module structure, assigned departments, submissions, and export Annual or Module-wise DOCX reports.' ?>
+            </p>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <span id="module-reorder-status" class="badge bg-light text-muted border fw-normal py-2 px-2">
-                <i class="bi bi-grip-vertical me-1"></i>Drag to Reorder
-            </span>
+            <?php if ($isAdmin): ?>
+                <span id="module-reorder-status" class="badge bg-light text-muted border fw-normal py-2 px-2">
+                    <i class="bi bi-grip-vertical me-1"></i>Drag to Reorder
+                </span>
+            <?php else: ?>
+                <span class="badge bg-dark-subtle text-dark border fw-semibold py-2 px-2">
+                    <i class="bi bi-eye-fill me-1"></i>View-Only Mode
+                </span>
+            <?php endif; ?>
             <?php if ($hasAnySubModules): ?>
                 <div class="btn-group shadow-sm" role="group" aria-label="Sub-modules visibility">
                     <button type="button" class="btn btn-outline-secondary" id="btnExpandAllSubmods" title="Open all sub-modules">
@@ -227,14 +240,16 @@ include __DIR__ . '/includes/header.php';
                 <i class="bi bi-file-earmark-word-fill me-1"></i> Export Annual Report
             </button>
             <a href="<?= base_url('assignments.php?mode=module') ?>" class="btn btn-outline-primary shadow-sm">
-                <i class="bi bi-diagram-3-fill me-1"></i> Assign to Departments
+                <i class="bi bi-diagram-3-fill me-1"></i> <?= $isAdmin ? 'Assign to Departments' : 'View Assignments' ?>
             </a>
             <a href="<?= base_url('module-submissions.php') ?>" class="btn btn-outline-secondary shadow-sm">
                 <i class="bi bi-inbox-fill me-1"></i> All Submissions
             </a>
-            <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addModuleModal" id="btnOpenAddModule">
-                <i class="bi bi-plus-circle-fill me-1"></i> Create Module / Sub-Module
-            </button>
+            <?php if ($isAdmin): ?>
+                <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addModuleModal" id="btnOpenAddModule">
+                    <i class="bi bi-plus-circle-fill me-1"></i> Create Module / Sub-Module
+                </button>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -266,9 +281,11 @@ include __DIR__ . '/includes/header.php';
             <div class="card border-0 shadow-sm rounded-3 overflow-hidden parent-module-card" data-module-id="<?= (int)$mod['id'] ?>">
                 <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div class="d-flex align-items-center gap-2">
-                        <span class="module-drag-handle text-muted px-1" title="Drag to reorder module" aria-label="Drag to reorder module">
-                            <i class="bi bi-grip-vertical fs-5"></i>
-                        </span>
+                        <?php if ($isAdmin): ?>
+                            <span class="module-drag-handle text-muted px-1" title="Drag to reorder module" aria-label="Drag to reorder module">
+                                <i class="bi bi-grip-vertical fs-5"></i>
+                            </span>
+                        <?php endif; ?>
                         <span class="badge bg-dark text-white rounded-pill parent-serial-badge" style="min-width: 28px;"><?= $thisParentSerial ?></span>
                         <span class="rounded bg-primary bg-opacity-10 text-primary p-2 fs-5 lh-1 ms-1">
                             <i class="bi <?= htmlspecialchars($mod['icon'] ?: 'bi-box-seam') ?>"></i>
@@ -307,41 +324,43 @@ include __DIR__ . '/includes/header.php';
                                 <span class="submods-toggle-label">Hide Sub-Modules</span>
                             </button>
                         <?php endif; ?>
-                        <button type="button"
-                                class="btn btn-sm btn-outline-primary btn-icon-sm btn-add-submodule"
-                                data-parent-id="<?= (int)$mod['id'] ?>"
-                                data-parent-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
-                                data-bs-toggle="tooltip"
-                                data-bs-placement="top"
-                                title="Add Sub-Module"
-                                aria-label="Add Sub-Module">
-                            <i class="bi bi-plus-lg"></i>
-                        </button>
-                        <button type="button"
-                                class="btn btn-sm btn-outline-secondary btn-icon-sm btn-edit-module"
-                                data-id="<?= (int)$mod['id'] ?>"
-                                data-parent-id="0"
-                                data-has-children="<?= $subCount > 0 ? '1' : '0' ?>"
-                                data-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
-                                data-description="<?= htmlspecialchars($mod['description'] ?? '', ENT_QUOTES) ?>"
-                                data-icon="<?= htmlspecialchars($mod['icon'] ?: 'bi-box-seam', ENT_QUOTES) ?>"
-                                data-bs-toggle="tooltip"
-                                data-bs-placement="top"
-                                title="Edit Module"
-                                aria-label="Edit Module">
-                            <i class="bi bi-pencil"></i>
-                        </button>
-                        <button type="button"
-                                class="btn btn-sm btn-outline-danger btn-icon-sm btn-delete-module"
-                                data-id="<?= (int)$mod['id'] ?>"
-                                data-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
-                                data-sub-count="<?= $subCount ?>"
-                                data-bs-toggle="tooltip"
-                                data-bs-placement="top"
-                                title="Delete Module"
-                                aria-label="Delete Module">
-                            <i class="bi bi-trash"></i>
-                        </button>
+                        <?php if ($isAdmin): ?>
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-primary btn-icon-sm btn-add-submodule"
+                                    data-parent-id="<?= (int)$mod['id'] ?>"
+                                    data-parent-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
+                                    data-bs-toggle="tooltip"
+                                    data-bs-placement="top"
+                                    title="Add Sub-Module"
+                                    aria-label="Add Sub-Module">
+                                <i class="bi bi-plus-lg"></i>
+                            </button>
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-secondary btn-icon-sm btn-edit-module"
+                                    data-id="<?= (int)$mod['id'] ?>"
+                                    data-parent-id="0"
+                                    data-has-children="<?= $subCount > 0 ? '1' : '0' ?>"
+                                    data-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
+                                    data-description="<?= htmlspecialchars($mod['description'] ?? '', ENT_QUOTES) ?>"
+                                    data-icon="<?= htmlspecialchars($mod['icon'] ?: 'bi-box-seam', ENT_QUOTES) ?>"
+                                    data-bs-toggle="tooltip"
+                                    data-bs-placement="top"
+                                    title="Edit Module"
+                                    aria-label="Edit Module">
+                                <i class="bi bi-pencil"></i>
+                            </button>
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-danger btn-icon-sm btn-delete-module"
+                                    data-id="<?= (int)$mod['id'] ?>"
+                                    data-name="<?= htmlspecialchars($mod['name'], ENT_QUOTES) ?>"
+                                    data-sub-count="<?= $subCount ?>"
+                                    data-bs-toggle="tooltip"
+                                    data-bs-placement="top"
+                                    title="Delete Module"
+                                    aria-label="Delete Module">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        <?php endif; ?>
                     </div>
                 </div>
 
@@ -364,11 +383,13 @@ include __DIR__ . '/includes/header.php';
                         </div>
 
                         <div class="d-flex flex-wrap gap-2">
-                            <a href="<?= base_url('module-builder.php?module_id=' . $mod['id']) ?>" class="btn btn-primary btn-sm fw-semibold">
-                                <i class="bi bi-sliders me-1"></i>Manage Form
-                            </a>
+                            <?php if ($isAdmin): ?>
+                                <a href="<?= base_url('module-builder.php?module_id=' . $mod['id']) ?>" class="btn btn-primary btn-sm fw-semibold">
+                                    <i class="bi bi-sliders me-1"></i>Manage Form
+                                </a>
+                            <?php endif; ?>
                             <a href="<?= base_url('assignments.php?mode=module&module_id=' . $mod['id']) ?>" class="btn btn-outline-primary btn-sm fw-semibold">
-                                <i class="bi bi-buildings me-1"></i>Assign Depts
+                                <i class="bi bi-buildings me-1"></i><?= $isAdmin ? 'Assign Depts' : 'View Depts' ?>
                             </a>
                             <a href="<?= base_url('module-submissions.php?module_id=' . $mod['id']) ?>" class="btn btn-outline-dark btn-sm fw-semibold">
                                 <i class="bi bi-inbox-fill me-1"></i>View Submissions
@@ -383,9 +404,11 @@ include __DIR__ . '/includes/header.php';
                                     aria-label="Export Clean Module Report (DOCX)">
                                 <i class="bi bi-file-earmark-word-fill"></i>
                             </button>
-                            <a href="<?= base_url('module-view.php?module_id=' . $mod['id'] . '&preview=1') ?>" target="_blank" class="btn btn-outline-secondary btn-sm btn-icon-sm" data-bs-toggle="tooltip" data-bs-placement="top" title="Preview Form" aria-label="Preview Form">
-                                <i class="bi bi-eye"></i>
-                            </a>
+                            <?php if ($isAdmin): ?>
+                                <a href="<?= base_url('module-view.php?module_id=' . $mod['id'] . '&preview=1') ?>" target="_blank" class="btn btn-outline-secondary btn-sm btn-icon-sm" data-bs-toggle="tooltip" data-bs-placement="top" title="Preview Form" aria-label="Preview Form">
+                                    <i class="bi bi-eye"></i>
+                                </a>
+                            <?php endif; ?>
                         </div>
                     </div>
                 </div>
@@ -415,9 +438,11 @@ include __DIR__ . '/includes/header.php';
                                     <tr class="submodule-row" data-module-id="<?= (int)$sm['id'] ?>">
                                         <td class="ps-3">
                                             <div class="d-flex align-items-center gap-2">
-                                                <span class="submodule-drag-handle text-muted px-1" title="Drag to reorder sub-module" aria-label="Drag to reorder sub-module">
-                                                    <i class="bi bi-grip-vertical"></i>
-                                                </span>
+                                                <?php if ($isAdmin): ?>
+                                                    <span class="submodule-drag-handle text-muted px-1" title="Drag to reorder sub-module" aria-label="Drag to reorder sub-module">
+                                                        <i class="bi bi-grip-vertical"></i>
+                                                    </span>
+                                                <?php endif; ?>
                                                 <span class="badge bg-light text-secondary border sub-serial-badge fs-9" style="min-width: 34px;"><?= $thisParentSerial ?>.<?= $thisSubSerial ?></span>
                                                 <span class="rounded bg-primary bg-opacity-10 text-primary p-1 px-2">
                                                     <i class="bi <?= htmlspecialchars($sm['icon'] ?: 'bi-file-earmark-text') ?>"></i>
@@ -452,10 +477,12 @@ include __DIR__ . '/includes/header.php';
                                         </td>
                                         <td class="text-end pe-4">
                                             <div class="d-inline-flex gap-1">
-                                                <a href="<?= base_url('module-builder.php?module_id=' . $sm['id']) ?>" class="btn btn-sm btn-outline-primary" title="Manage Form">
-                                                    <i class="bi bi-sliders me-1"></i>Form
-                                                </a>
-                                                <a href="<?= base_url('assignments.php?mode=module&module_id=' . $sm['id']) ?>" class="btn btn-sm btn-outline-dark" title="Assign Departments">
+                                                <?php if ($isAdmin): ?>
+                                                    <a href="<?= base_url('module-builder.php?module_id=' . $sm['id']) ?>" class="btn btn-sm btn-outline-primary" title="Manage Form">
+                                                        <i class="bi bi-sliders me-1"></i>Form
+                                                    </a>
+                                                <?php endif; ?>
+                                                <a href="<?= base_url('assignments.php?mode=module&module_id=' . $sm['id']) ?>" class="btn btn-sm btn-outline-dark" title="<?= $isAdmin ? 'Assign Departments' : 'View Departments' ?>">
                                                     <i class="bi bi-buildings me-1"></i>Depts
                                                 </a>
                                                 <a href="<?= base_url('module-submissions.php?module_id=' . $sm['id']) ?>" class="btn btn-sm btn-outline-success btn-icon-sm" data-bs-toggle="tooltip" data-bs-placement="top" title="View Submissions" aria-label="View Submissions">
@@ -471,31 +498,33 @@ include __DIR__ . '/includes/header.php';
                                                         aria-label="Export Clean Sub-Module Report (DOCX)">
                                                     <i class="bi bi-file-earmark-word-fill"></i>
                                                 </button>
-                                                <button type="button"
-                                                        class="btn btn-sm btn-outline-secondary btn-icon-sm btn-edit-module"
-                                                        data-id="<?= (int)$sm['id'] ?>"
-                                                        data-parent-id="<?= (int)$mod['id'] ?>"
-                                                        data-has-children="0"
-                                                        data-name="<?= htmlspecialchars($sm['name'], ENT_QUOTES) ?>"
-                                                        data-description="<?= htmlspecialchars($sm['description'] ?? '', ENT_QUOTES) ?>"
-                                                        data-icon="<?= htmlspecialchars($sm['icon'] ?: 'bi-file-earmark-text', ENT_QUOTES) ?>"
-                                                        data-bs-toggle="tooltip"
-                                                        data-bs-placement="top"
-                                                        title="Edit Sub-Module"
-                                                        aria-label="Edit Sub-Module">
-                                                    <i class="bi bi-pencil"></i>
-                                                </button>
-                                                <button type="button"
-                                                        class="btn btn-sm btn-outline-danger btn-icon-sm btn-delete-module"
-                                                        data-id="<?= (int)$sm['id'] ?>"
-                                                        data-name="<?= htmlspecialchars($sm['name'], ENT_QUOTES) ?>"
-                                                        data-sub-count="0"
-                                                        data-bs-toggle="tooltip"
-                                                        data-bs-placement="top"
-                                                        title="Delete Sub-Module"
-                                                        aria-label="Delete Sub-Module">
-                                                    <i class="bi bi-trash"></i>
-                                                </button>
+                                                <?php if ($isAdmin): ?>
+                                                    <button type="button"
+                                                            class="btn btn-sm btn-outline-secondary btn-icon-sm btn-edit-module"
+                                                            data-id="<?= (int)$sm['id'] ?>"
+                                                            data-parent-id="<?= (int)$mod['id'] ?>"
+                                                            data-has-children="0"
+                                                            data-name="<?= htmlspecialchars($sm['name'], ENT_QUOTES) ?>"
+                                                            data-description="<?= htmlspecialchars($sm['description'] ?? '', ENT_QUOTES) ?>"
+                                                            data-icon="<?= htmlspecialchars($sm['icon'] ?: 'bi-file-earmark-text', ENT_QUOTES) ?>"
+                                                            data-bs-toggle="tooltip"
+                                                            data-bs-placement="top"
+                                                            title="Edit Sub-Module"
+                                                            aria-label="Edit Sub-Module">
+                                                        <i class="bi bi-pencil"></i>
+                                                    </button>
+                                                    <button type="button"
+                                                            class="btn btn-sm btn-outline-danger btn-icon-sm btn-delete-module"
+                                                            data-id="<?= (int)$sm['id'] ?>"
+                                                            data-name="<?= htmlspecialchars($sm['name'], ENT_QUOTES) ?>"
+                                                            data-sub-count="0"
+                                                            data-bs-toggle="tooltip"
+                                                            data-bs-placement="top"
+                                                            title="Delete Sub-Module"
+                                                            aria-label="Delete Sub-Module">
+                                                        <i class="bi bi-trash"></i>
+                                                    </button>
+                                                <?php endif; ?>
                                             </div>
                                         </td>
                                     </tr>
@@ -510,6 +539,7 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if ($isAdmin): ?>
 <!-- Modal Add Module / Sub-Module -->
 <div class="modal fade" id="addModuleModal" tabindex="-1">
     <div class="modal-dialog">
@@ -627,6 +657,7 @@ include __DIR__ . '/includes/header.php';
         </form>
     </div>
 </div>
+<?php endif; ?>
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -741,6 +772,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    <?php if ($isAdmin): ?>
     // Drag & Drop Serial Reordering (SortableJS)
     const csrfToken = <?= json_encode($csrfToken) ?>;
     const apiModulesUrl = <?= json_encode(base_url('api/modules.php')) ?>;
@@ -829,6 +861,7 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
     });
+    <?php endif; ?>
 });
 </script>
 
@@ -878,7 +911,9 @@ document.addEventListener('DOMContentLoaded', function () {
     </div>
 </div>
 
+<?php if ($isAdmin): ?>
 <!-- SortableJS for Drag & Drop Module Serial Reordering -->
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<?php endif; ?>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

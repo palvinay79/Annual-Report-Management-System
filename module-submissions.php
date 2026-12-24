@@ -7,10 +7,12 @@ require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
 require_once __DIR__ . '/includes/form_helpers.php';
 
-require_admin();
+require_admin_or_director();
 $db = getDb();
+$isAdmin = is_admin();
+$isDirector = is_director();
 $csrfToken = get_csrf_token();
-if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && $isAdmin) {
     $adminUser = get_current_user_data();
     if ($adminUser && !empty($adminUser['id'])) {
         mark_admin_submissions_seen((int)$adminUser['id']);
@@ -42,6 +44,9 @@ if ($moduleId > 0) {
 
 // Handle Admin Actions: Reopen / Lock Submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    if (!$isAdmin) {
+        redirect('module-submissions.php' . ($moduleId ? "?module_id={$moduleId}&error=" : '?error=') . urlencode('Director account has view-only access and cannot modify submissions.'));
+    }
     if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
         redirect('module-submissions.php' . ($moduleId ? "?module_id={$moduleId}&error=" : '?error=') . urlencode('Security token expired.'));
     }
@@ -294,6 +299,11 @@ include __DIR__ . '/includes/header.php';
                     data-export-module-name="Full Annual Report">
                 <i class="bi bi-file-earmark-word-fill me-1"></i> Export Annual Report
             </button>
+            <?php if (!$isAdmin): ?>
+                <span class="badge bg-dark-subtle text-dark border fw-semibold py-2 px-2">
+                    <i class="bi bi-eye-fill me-1"></i>View-Only Mode
+                </span>
+            <?php endif; ?>
             <?php if ($module): ?>
                 <button type="button"
                         class="btn btn-outline-success btn-sm"
@@ -303,15 +313,17 @@ include __DIR__ . '/includes/header.php';
                         data-export-module-name="<?= htmlspecialchars($module['name'], ENT_QUOTES) ?>">
                     <i class="bi bi-file-earmark-text me-1"></i> Export Module Report
                 </button>
-                <a href="<?= base_url('module-builder.php?module_id=' . $moduleId) ?>" class="btn btn-outline-primary btn-sm">
-                    <i class="bi bi-pencil-square me-1"></i> Manage Form
-                </a>
-                <a href="<?= base_url('module-users.php?module_id=' . $moduleId) ?>" class="btn btn-outline-primary btn-sm">
-                    <i class="bi bi-people-fill me-1"></i> View Users
-                </a>
-                <a href="<?= base_url('module-view.php?module_id=' . $moduleId . '&preview=1') ?>" target="_blank" class="btn btn-outline-secondary btn-sm">
-                    <i class="bi bi-eye me-1"></i> Preview Form
-                </a>
+                <?php if ($isAdmin): ?>
+                    <a href="<?= base_url('module-builder.php?module_id=' . $moduleId) ?>" class="btn btn-outline-primary btn-sm">
+                        <i class="bi bi-pencil-square me-1"></i> Manage Form
+                    </a>
+                    <a href="<?= base_url('module-users.php?module_id=' . $moduleId) ?>" class="btn btn-outline-primary btn-sm">
+                        <i class="bi bi-people-fill me-1"></i> View Users
+                    </a>
+                    <a href="<?= base_url('module-view.php?module_id=' . $moduleId . '&preview=1') ?>" target="_blank" class="btn btn-outline-secondary btn-sm">
+                        <i class="bi bi-eye me-1"></i> Preview Form
+                    </a>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>

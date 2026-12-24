@@ -7,14 +7,19 @@
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
 
-require_admin();
+require_admin_or_director();
 $db = getDb();
+$isAdmin = is_admin();
+$isDirector = is_director();
 $csrfToken = get_csrf_token();
 
 $search = trim($_GET['q'] ?? '');
 
-// Handle POST Actions (CSRF-Protected)
+// Handle POST Actions (CSRF-Protected, Admin Only)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$isAdmin) {
+        redirect('departments.php?error=' . urlencode('Director account has view-only access and cannot modify departments.'));
+    }
     if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
         redirect('departments.php?error=' . urlencode('Security validation failed. Please refresh and try again.'));
     }
@@ -325,12 +330,18 @@ include __DIR__ . '/includes/header.php';
             <p class="text-muted mb-0">Add and manage departments. Users register under a department, and modules are assigned directly to departments.</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
-            <a href="<?= base_url('assignments.php') ?>" class="btn btn-outline-secondary">
-                <i class="bi bi-building-check me-1"></i> Assign Modules
-            </a>
-            <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addDepartmentModal">
-                <i class="bi bi-plus-circle-fill me-1"></i> Add Department
-            </button>
+            <?php if ($isAdmin): ?>
+                <a href="<?= base_url('assignments.php') ?>" class="btn btn-outline-secondary">
+                    <i class="bi bi-building-check me-1"></i> Assign Modules
+                </a>
+                <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addDepartmentModal">
+                    <i class="bi bi-plus-circle-fill me-1"></i> Add Department
+                </button>
+            <?php else: ?>
+                <span class="badge bg-info-subtle text-info-emphasis border border-info border-opacity-25 px-3 py-2">
+                    <i class="bi bi-eye me-1"></i>View-Only Mode
+                </span>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -376,19 +387,23 @@ include __DIR__ . '/includes/header.php';
                         <th>Users</th>
                         <th>Assigned Modules</th>
                         <th>Status</th>
-                        <th class="text-end">Actions</th>
+                        <?php if ($isAdmin): ?>
+                            <th class="text-end">Actions</th>
+                        <?php endif; ?>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if (empty($departments)): ?>
                         <tr>
-                            <td colspan="7" class="text-center py-5 text-muted">
+                            <td colspan="<?= $isAdmin ? 7 : 6 ?>" class="text-center py-5 text-muted">
                                 <i class="bi bi-buildings fs-1 d-block mb-2 opacity-50"></i>
                                 <div class="fw-semibold text-dark mb-1">No departments found</div>
-                                <p class="small mb-3">Click "Add Department" to create a department and assign its Incharge (HOD / JDR Incharge).</p>
-                                <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addDepartmentModal">
-                                    <i class="bi bi-plus-circle me-1"></i> Add Department
-                                </button>
+                                <?php if ($isAdmin): ?>
+                                    <p class="small mb-3">Click "Add Department" to create a department and assign its Incharge (HOD / JDR Incharge).</p>
+                                    <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addDepartmentModal">
+                                        <i class="bi bi-plus-circle me-1"></i> Add Department
+                                    </button>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php else: ?>
@@ -418,9 +433,13 @@ include __DIR__ . '/includes/header.php';
                                 <td>
                                     <?php if ($inc): ?>
                                         <div class="d-flex flex-column align-items-start">
-                                            <a href="<?= base_url('user-edit.php?id=' . $incId) ?>" class="fw-semibold text-dark text-decoration-none small">
-                                                <?= htmlspecialchars($inc['full_name']) ?>
-                                            </a>
+                                            <?php if ($isAdmin): ?>
+                                                <a href="<?= base_url('user-edit.php?id=' . $incId) ?>" class="fw-semibold text-dark text-decoration-none small">
+                                                    <?= htmlspecialchars($inc['full_name']) ?>
+                                                </a>
+                                            <?php else: ?>
+                                                <span class="fw-semibold text-dark small"><?= htmlspecialchars($inc['full_name']) ?></span>
+                                            <?php endif; ?>
                                             <div class="d-flex align-items-center gap-1 mt-1">
                                                 <?php if ($inc['role'] === ROLE_JDR): ?>
                                                     <span class="badge arms-badge-jdr fs-9"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
@@ -433,17 +452,19 @@ include __DIR__ . '/includes/header.php';
                                     <?php else: ?>
                                         <div class="d-flex align-items-center gap-2">
                                             <span class="badge bg-warning-subtle text-warning-emphasis border border-warning border-opacity-25 fs-9">Not Assigned</span>
-                                            <button type="button"
-                                                    class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold fs-8 btn-edit-dept"
-                                                    data-focus-incharge="1"
-                                                    data-id="<?= $did ?>"
-                                                    data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
-                                                    data-description="<?= htmlspecialchars($d['description'] ?? '', ENT_QUOTES) ?>"
-                                                    data-reports-to="<?= htmlspecialchars($deptReportsTo, ENT_QUOTES) ?>"
-                                                    data-incharge="<?= $incId ?>"
-                                                    data-active="<?= (int)$d['is_active'] ?>">
-                                                Assign
-                                            </button>
+                                            <?php if ($isAdmin): ?>
+                                                <button type="button"
+                                                        class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold fs-8 btn-edit-dept"
+                                                        data-focus-incharge="1"
+                                                        data-id="<?= $did ?>"
+                                                        data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
+                                                        data-description="<?= htmlspecialchars($d['description'] ?? '', ENT_QUOTES) ?>"
+                                                        data-reports-to="<?= htmlspecialchars($deptReportsTo, ENT_QUOTES) ?>"
+                                                        data-incharge="<?= $incId ?>"
+                                                        data-active="<?= (int)$d['is_active'] ?>">
+                                                    Assign
+                                                </button>
+                                            <?php endif; ?>
                                         </div>
                                     <?php endif; ?>
                                 </td>
@@ -464,6 +485,7 @@ include __DIR__ . '/includes/header.php';
                                         <span class="badge bg-secondary-subtle text-secondary border border-secondary border-opacity-25">Inactive</span>
                                     <?php endif; ?>
                                 </td>
+                                <?php if ($isAdmin): ?>
                                 <td class="text-end">
                                     <div class="d-inline-flex flex-wrap justify-content-end gap-1">
                                         <button type="button"
@@ -504,6 +526,7 @@ include __DIR__ . '/includes/header.php';
                                         </button>
                                     </div>
                                 </td>
+                                <?php endif; ?>
                             </tr>
                         <?php endforeach; ?>
                     <?php endif; ?>
@@ -513,6 +536,7 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if ($isAdmin): ?>
 <!-- Modal: Add Department -->
 <div class="modal fade" id="addDepartmentModal" tabindex="-1">
     <div class="modal-dialog">
@@ -676,5 +700,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 </script>
+<?php endif; ?>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

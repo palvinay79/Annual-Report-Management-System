@@ -336,3 +336,336 @@ function mark_admin_submissions_seen(int $adminUserId): void {
         // Non-fatal
     }
 }
+
+/**
+ * Returns the single Director account if created, otherwise null.
+ */
+function get_director_user(): ?array {
+    $db = getDb();
+    if (!$db) return null;
+    try {
+        $stmt = $db->prepare("SELECT * FROM users WHERE role = :role ORDER BY id ASC LIMIT 1");
+        $stmt->execute([':role' => ROLE_DIRECTOR]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * Returns the global report submission deadline date ('YYYY-MM-DD') configured by System Admin, or null.
+ */
+function get_submission_deadline(): ?string {
+    $db = getDb();
+    if (!$db) return null;
+    $val = trim((string)(get_app_setting($db, 'submission_deadline') ?? ''));
+    if ($val === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $val)) {
+        return null;
+    }
+    return $val;
+}
+
+/**
+ * Returns optional deadline note configured by System Admin.
+ */
+function get_submission_deadline_note(): ?string {
+    $db = getDb();
+    if (!$db) return null;
+    $val = trim((string)(get_app_setting($db, 'submission_deadline_note') ?? ''));
+    return $val !== '' ? $val : null;
+}
+
+/**
+ * Returns true if the submission deadline is set and the current server time is past 23:59:59 on that date.
+ */
+function is_submission_deadline_passed(?string $deadlineDate = null): bool {
+    $d = ($deadlineDate !== null) ? trim($deadlineDate) : (get_submission_deadline() ?? '');
+    if ($d === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) {
+        return false;
+    }
+    $cutoffTs = strtotime($d . ' 23:59:59');
+    return ($cutoffTs !== false) && (time() > $cutoffTs);
+}
+
+/**
+ * Returns whole days remaining until deadline (0 = due today, negative = days overdue), or null if unset.
+ */
+function get_days_until_deadline(?string $deadlineDate = null): ?int {
+    $d = ($deadlineDate !== null) ? trim($deadlineDate) : (get_submission_deadline() ?? '');
+    if ($d === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) {
+        return null;
+    }
+    $todayTs = strtotime(date('Y-m-d'));
+    $dueTs   = strtotime($d);
+    if ($todayTs === false || $dueTs === false) {
+        return null;
+    }
+    return (int)floor(($dueTs - $todayTs) / 86400);
+}
+
+/**
+ * Returns the latest late submission extension request for a given user, module, and annual year.
+ */
+function get_late_submission_request(PDO $db, int $userId, int $moduleId, int $annualYearId): ?array {
+    if ($userId <= 0 || $moduleId <= 0 || $annualYearId <= 0) {
+        return null;
+    }
+    try {
+        $stmt = $db->prepare("
+            SELECT lsr.*, d.full_name AS director_name
+            FROM late_submission_requests lsr
+            LEFT JOIN users d ON d.id = lsr.director_id
+            WHERE lsr.user_id = :uid AND lsr.module_id = :mid AND lsr.annual_year_id = :yid
+            ORDER BY lsr.id DESC
+            LIMIT 1
+        ");
+        $stmt->execute([':uid' => $userId, ':mid' => $moduleId, ':yid' => $annualYearId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * Checks whether a user has an active Director approval to submit/edit a module past the deadline.
+ */
+function has_active_director_approval(PDO $db, int $userId, int $moduleId, int $annualYearId): array {
+    $req = get_late_submission_request($db, $userId, $moduleId, $annualYearId);
+    if (!$req || ($req['status'] ?? '') !== 'approved') {
+        return ['approved' => false, 'request' => $req];
+    }
+    $ext = trim((string)($req['extended_until'] ?? ''));
+    if ($ext !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $ext)) {
+        $extCutoff = strtotime($ext . ' 23:59:59');
+        if ($extCutoff !== false && time() > $extCutoff) {
+            return ['approved' => false, 'request' => $req, 'extension_expired' => true];
+        }
+    }
+    return ['approved' => true, 'request' => $req, 'extension_expired' => false];
+}
+
+/**
+ * Evaluates whether a module form is locked for a user due to the global submission deadline.
+ */
+function is_module_locked_by_deadline(PDO $db, int $userId, int $moduleId, int $annualYearId, ?array $submission = null): array {
+    $deadline = get_submission_deadline();
+    if (!$deadline || !is_submission_deadline_passed($deadline)) {
+        return ['locked' => false, 'deadline' => $deadline, 'approved' => false, 'request' => null, 'extension_expired' => false];
+    }
+
+    // Already submitted & locked by workflow — normal submission lock applies instead of deadline prompt
+    $workflowLocked = ['pending_hod', 'forwarded_to_jdr', 'jdr_approved', 'submitted'];
+    if ($submission && in_array($submission['status'] ?? '', $workflowLocked, true) && (int)($submission['is_editable'] ?? 0) === 0) {
+        return ['locked' => false, 'deadline' => $deadline, 'approved' => false, 'request' => null, 'extension_expired' => false];
+    }
+
+    $approval = has_active_director_approval($db, $userId, $moduleId, $annualYearId);
+    if ($approval['approved']) {
+        return [
+            'locked'            => false,
+            'deadline'          => $deadline,
+            'approved'          => true,
+            'request'           => $approval['request'],
+            'extension_expired' => false,
+        ];
+    }
+
+    return [
+        'locked'            => true,
+        'deadline'          => $deadline,
+        'approved'          => false,
+        'request'           => $approval['request'],
+        'extension_expired' => !empty($approval['extension_expired']),
+    ];
+}
+
+/**
+ * Count of pending late submission approval requests awaiting Director review.
+ */
+function get_pending_late_requests_count(): int {
+    $db = getDb();
+    if (!$db) return 0;
+    try {
+        return (int)$db->query("SELECT COUNT(*) FROM late_submission_requests WHERE status = 'pending'")->fetchColumn();
+    } catch (Throwable $e) {
+        return 0;
+    }
+}
+
+/**
+ * Computes department × assigned-module submission tracking for Admin & Director visibility,
+ * highlighting exactly where submissions are Not Started, Draft, Returned, Pending HOD, or Pending JDR.
+ */
+function get_pending_submission_gaps(PDO $db, int $yearId): array {
+    $rows = [];
+    $summary = [
+        'total_expected' => 0,
+        'not_started'    => 0,
+        'draft'          => 0,
+        'returned'       => 0,
+        'pending_hod'    => 0,
+        'pending_jdr'    => 0,
+        'jdr_approved'   => 0,
+    ];
+    if ($yearId <= 0) {
+        return ['rows' => $rows, 'summary' => $summary];
+    }
+
+    $assignments = $db->query("
+        SELECT d.id AS dept_id, d.name AS dept_name, d.code AS dept_code, d.reports_to AS dept_reports_to,
+               m.id AS module_id, m.name AS module_name, m.display_order AS module_order,
+               pm.name AS parent_module_name, pm.display_order AS parent_order,
+               f.id AS form_id, f.status AS form_status
+        FROM department_module_assignments dma
+        JOIN departments d ON d.id = dma.department_id AND d.is_active = 1
+        JOIN modules m ON m.id = dma.module_id AND m.is_active = 1
+        LEFT JOIN modules pm ON pm.id = m.parent_id
+        LEFT JOIN forms f ON f.module_id = m.id
+        ORDER BY d.name ASC,
+                 COALESCE(pm.display_order, m.display_order, 0) ASC,
+                 COALESCE(pm.name, m.name) ASC,
+                 CASE WHEN m.parent_id IS NULL THEN 0 ELSE 1 END ASC,
+                 COALESCE(m.display_order, 0) ASC,
+                 m.name ASC
+    ")->fetchAll();
+
+    // Active approved submitter-eligible users grouped by department
+    $usersByDept = [];
+    $allUsers = $db->query("
+        SELECT id, full_name, email, role, department_id
+        FROM users
+        WHERE is_active = 1 AND approval_status = 'approved'
+          AND department_id IS NOT NULL
+          AND role IN ('HOD', 'NODAL_OFFICER', 'USER')
+        ORDER BY full_name ASC
+    ")->fetchAll();
+    foreach ($allUsers as $u) {
+        $usersByDept[(int)$u['department_id']][] = $u;
+    }
+
+    // Submissions map for selected annual year: [dept_id][module_id] => list of submissions
+    $stmtSubs = $db->prepare("
+        SELECT s.id, s.module_id, s.user_id, s.status, s.updated_at, s.submitted_at,
+               u.full_name AS user_name, u.email AS user_email, u.department_id
+        FROM form_submissions s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.annual_year_id = :yid
+    ");
+    $stmtSubs->execute([':yid' => $yearId]);
+    $subByDeptMod = [];
+    foreach ($stmtSubs->fetchAll() as $sr) {
+        $did = (int)($sr['department_id'] ?? 0);
+        $mid = (int)($sr['module_id'] ?? 0);
+        $subByDeptMod[$did][$mid][] = $sr;
+    }
+
+    // Late requests map for selected annual year: [user_id][module_id] => latest request
+    $stmtReqs = $db->prepare("
+        SELECT id, user_id, department_id, module_id, status, extended_until
+        FROM late_submission_requests
+        WHERE annual_year_id = :yid
+        ORDER BY id ASC
+    ");
+    $stmtReqs->execute([':yid' => $yearId]);
+    $reqByUserMod = [];
+    $reqByDeptModPending = [];
+    foreach ($stmtReqs->fetchAll() as $lr) {
+        $reqByUserMod[(int)$lr['user_id']][(int)$lr['module_id']] = $lr;
+        if ($lr['status'] === 'pending') {
+            $reqByDeptModPending[(int)($lr['department_id'] ?? 0)][(int)$lr['module_id']] = true;
+        }
+    }
+
+    foreach ($assignments as $a) {
+        $did = (int)$a['dept_id'];
+        $mid = (int)$a['module_id'];
+        $isJdrDept = is_jdr_department($did, $a['dept_code'] ?? null, $a['dept_name'] ?? null, $a['dept_reports_to'] ?? null);
+        $deptUsers = $usersByDept[$did] ?? [];
+
+        // Expected submitters: for JDR-direct departments, HOD/Incharge (or legacy Nodal); for standard depts, Nodal Officers
+        $submitters = [];
+        foreach ($deptUsers as $du) {
+            $r = $du['role'];
+            if ($isJdrDept) {
+                if (in_array($r, [ROLE_HOD, ROLE_NODAL, ROLE_USER], true)) {
+                    $submitters[] = $du;
+                }
+            } else {
+                if (in_array($r, [ROLE_NODAL, ROLE_USER], true)) {
+                    $submitters[] = $du;
+                }
+            }
+        }
+
+        $subs = $subByDeptMod[$did][$mid] ?? [];
+        $subByUser = [];
+        foreach ($subs as $s) {
+            $subByUser[(int)$s['user_id']] = $s;
+        }
+
+        // Determine representative row status for this dept×module
+        $statusKey = 'not_started';
+        $latestSub = null;
+        if (!empty($subs)) {
+            $rank = [
+                'jdr_approved'     => 6,
+                'forwarded_to_jdr' => 5,
+                'pending_hod'      => 4,
+                'submitted'        => 4,
+                'returned_by_jdr'  => 3,
+                'returned_by_hod'  => 3,
+                'reopened'         => 2,
+                'draft'            => 1,
+            ];
+            $bestRank = 0;
+            foreach ($subs as $s) {
+                $rk = $rank[$s['status']] ?? 0;
+                if ($rk >= $bestRank) {
+                    $bestRank = $rk;
+                    $latestSub = $s;
+                }
+            }
+            $st = $latestSub['status'];
+            if ($st === 'jdr_approved') {
+                $statusKey = 'jdr_approved';
+            } elseif ($st === 'forwarded_to_jdr') {
+                $statusKey = 'pending_jdr';
+            } elseif ($st === 'pending_hod' || $st === 'submitted') {
+                $statusKey = 'pending_hod';
+            } elseif (in_array($st, ['returned_by_hod', 'returned_by_jdr', 'reopened'], true)) {
+                $statusKey = 'returned';
+            } else {
+                $statusKey = 'draft';
+            }
+        }
+
+        $summary['total_expected']++;
+        $summary[$statusKey]++;
+
+        $missingOfficers = [];
+        if (empty($subs)) {
+            foreach ($submitters as $su) {
+                $missingOfficers[] = $su['full_name'];
+            }
+        }
+
+        $rows[] = [
+            'dept_id'           => $did,
+            'dept_name'         => $a['dept_name'],
+            'is_jdr_dept'       => $isJdrDept,
+            'module_id'         => $mid,
+            'module_name'       => $a['module_name'],
+            'parent_name'       => $a['parent_module_name'] ?? '',
+            'form_published'    => (($a['form_status'] ?? '') === 'published'),
+            'status_key'        => $statusKey,
+            'submission'        => $latestSub,
+            'submitter_count'   => count($submitters),
+            'officer_names'     => $missingOfficers,
+            'has_pending_req'   => !empty($reqByDeptModPending[$did][$mid]),
+        ];
+    }
+
+    return ['rows' => $rows, 'summary' => $summary];
+}

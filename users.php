@@ -5,22 +5,28 @@
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
 
-require_admin();
+require_admin_or_director();
 $db = getDb();
 $currentUser = get_current_user_data();
+$isAdmin = is_admin();
+$isDirector = is_director();
+$existingDirector = get_director_user();
 
 $filter = $_GET['filter'] ?? 'all';
 if (!in_array($filter, ['all', 'pending', 'approved', 'inactive'], true)) {
     $filter = 'all';
 }
 $roleFilter = strtoupper(trim($_GET['role'] ?? ''));
-if (!in_array($roleFilter, ['', ROLE_ADMIN, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+if (!in_array($roleFilter, ['', ROLE_ADMIN, ROLE_DIRECTOR, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
     $roleFilter = '';
 }
 $search = trim($_GET['q'] ?? '');
 
-// Handle POST Actions (CSRF-Protected)
+// Handle POST Actions (CSRF-Protected, Admin Only)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$isAdmin) {
+        redirect('users.php?error=' . urlencode('Director account has view-only access and cannot modify users.'));
+    }
     if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
         redirect('users.php?error=' . urlencode('Security validation failed. Please refresh and try again.'));
     }
@@ -94,8 +100,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $departmentId = !empty($_POST['department_id']) ? (int)$_POST['department_id'] : null;
         $phone        = trim($_POST['phone'] ?? '');
         $role         = strtoupper(trim($_POST['role'] ?? ROLE_NODAL));
-        if (!in_array($role, [ROLE_ADMIN, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
+        if (!in_array($role, [ROLE_ADMIN, ROLE_DIRECTOR, ROLE_JDR, ROLE_HOD, ROLE_NODAL], true)) {
             $role = ROLE_NODAL;
+        }
+        if ($role === ROLE_DIRECTOR && $existingDirector) {
+            redirect('users.php?error=' . urlencode('Only one Director account is allowed in the portal. Edit the existing Director account instead.'));
         }
 
         if ($fullName === '' || $email === '' || $password === '') {
@@ -210,13 +219,24 @@ include __DIR__ . '/includes/header.php';
             <h2 class="fw-bold mb-1">Users Management &amp; Approvals</h2>
             <p class="text-muted mb-0">Approve newly registered accounts, manage credentials, and edit any user's profile.</p>
         </div>
-        <div class="d-flex gap-2">
-            <a href="<?= base_url('user-edit.php?id=' . $currentUser['id']) ?>" class="btn btn-outline-secondary">
-                <i class="bi bi-person-gear me-1"></i> Edit My Profile
-            </a>
-            <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addUserModal">
-                <i class="bi bi-person-plus-fill me-1"></i> Add New User
-            </button>
+        <div class="d-flex flex-wrap gap-2">
+            <?php if ($isAdmin): ?>
+                <a href="<?= base_url('user-edit.php?id=' . $currentUser['id']) ?>" class="btn btn-outline-secondary">
+                    <i class="bi bi-person-gear me-1"></i> Edit My Profile
+                </a>
+                <?php if (!$existingDirector): ?>
+                    <button type="button" class="btn btn-dark shadow-sm" id="btnCreateDirector">
+                        <i class="bi bi-award-fill me-1"></i> Create Director Account
+                    </button>
+                <?php endif; ?>
+                <button type="button" class="btn btn-primary shadow-sm" data-bs-toggle="modal" data-bs-target="#addUserModal">
+                    <i class="bi bi-person-plus-fill me-1"></i> Add New User
+                </button>
+            <?php else: ?>
+                <span class="badge bg-info-subtle text-info-emphasis border border-info border-opacity-25 px-3 py-2">
+                    <i class="bi bi-eye me-1"></i>View-Only Mode
+                </span>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -277,6 +297,7 @@ include __DIR__ . '/includes/header.php';
                         <option value="NODAL_OFFICER" <?= $roleFilter === ROLE_NODAL ? 'selected' : '' ?>>Nodal Officers</option>
                         <option value="HOD" <?= $roleFilter === ROLE_HOD ? 'selected' : '' ?>>HOD / Incharge</option>
                         <option value="JDR" <?= $roleFilter === ROLE_JDR ? 'selected' : '' ?>>JDR Incharge</option>
+                        <option value="DIRECTOR" <?= $roleFilter === ROLE_DIRECTOR ? 'selected' : '' ?>>Director</option>
                         <option value="ADMIN" <?= $roleFilter === ROLE_ADMIN ? 'selected' : '' ?>>Admins</option>
                     </select>
                     <div class="input-group input-group-sm" style="min-width: 220px; width: auto;">
@@ -300,13 +321,15 @@ include __DIR__ . '/includes/header.php';
                         <th>Department &amp; Designation</th>
                         <th>Dept Modules</th>
                         <th>Status</th>
-                        <th class="text-end">Actions</th>
+                        <?php if ($isAdmin): ?>
+                            <th class="text-end">Actions</th>
+                        <?php endif; ?>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if (empty($users)): ?>
                         <tr>
-                            <td colspan="6" class="text-center py-5 text-muted">
+                            <td colspan="<?= $isAdmin ? 6 : 5 ?>" class="text-center py-5 text-muted">
                                 <i class="bi bi-people fs-2 d-block mb-2 opacity-50"></i>
                                 No user accounts match the selected filter.
                             </td>
@@ -328,6 +351,8 @@ include __DIR__ . '/includes/header.php';
                                     </div>
                                     <?php if ($u['role'] === ROLE_ADMIN): ?>
                                         <span class="badge bg-danger"><i class="bi bi-shield-fill me-1"></i>Admin</span>
+                                    <?php elseif ($u['role'] === ROLE_DIRECTOR): ?>
+                                        <span class="badge bg-dark text-white"><i class="bi bi-award-fill me-1"></i>Director</span>
                                     <?php elseif ($u['role'] === ROLE_JDR): ?>
                                         <span class="badge arms-badge-jdr"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
                                     <?php elseif ($u['role'] === ROLE_HOD): ?>
@@ -376,6 +401,7 @@ include __DIR__ . '/includes/header.php';
                                         </span>
                                     <?php endif; ?>
                                 </td>
+                                <?php if ($isAdmin): ?>
                                 <td class="text-end">
                                     <div class="d-inline-flex flex-wrap justify-content-end gap-1">
                                         <?php if ($appStatus === 'pending'): ?>
@@ -431,6 +457,7 @@ include __DIR__ . '/includes/header.php';
                                         <?php endif; ?>
                                     </div>
                                 </td>
+                                <?php endif; ?>
                             </tr>
                         <?php endforeach; ?>
                     <?php endif; ?>
@@ -440,6 +467,7 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if ($isAdmin): ?>
 <!-- Modal Add User -->
 <div class="modal fade" id="addUserModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
@@ -485,8 +513,16 @@ include __DIR__ . '/includes/header.php';
                             <option value="NODAL_OFFICER" selected>Nodal Officer (Fills &amp; Submits Dept Modules)</option>
                             <option value="HOD">HOD / Incharge (Reviews &amp; Forwards to JDR)</option>
                             <option value="JDR">JDR Incharge (Final Approver for All Depts)</option>
+                            <option value="DIRECTOR" <?= $existingDirector ? 'disabled' : '' ?>>
+                                Director (Read-Only Oversight + Late Approvals)<?= $existingDirector ? ' — Already Created' : '' ?>
+                            </option>
                             <option value="ADMIN">Admin (Full System Access)</option>
                         </select>
+                        <?php if ($existingDirector): ?>
+                            <div class="form-text text-muted">Only one Director account is allowed (already assigned to <?= htmlspecialchars($existingDirector['full_name']) ?>).</div>
+                        <?php else: ?>
+                            <div class="form-text text-muted">Only System Admin can create the single Director account.</div>
+                        <?php endif; ?>
                     </div>
                     <div class="col-12">
                         <label class="form-label fw-semibold">Password <span class="text-danger">*</span></label>
@@ -507,16 +543,29 @@ document.addEventListener('DOMContentLoaded', function () {
     const roleSel = document.getElementById('add-user-role');
     const deptSel = document.getElementById('add-user-dept');
     const deptReq = document.getElementById('add-user-dept-req');
+    const syncDeptReq = () => {
+        if (!roleSel || !deptSel || !deptReq) return;
+        const needDept = roleSel.value === 'NODAL_OFFICER' || roleSel.value === 'HOD';
+        deptSel.required = needDept;
+        deptReq.style.display = needDept ? 'inline' : 'none';
+    };
     if (roleSel && deptSel && deptReq) {
-        const syncDeptReq = () => {
-            const needDept = roleSel.value === 'NODAL_OFFICER' || roleSel.value === 'HOD';
-            deptSel.required = needDept;
-            deptReq.style.display = needDept ? 'inline' : 'none';
-        };
         roleSel.addEventListener('change', syncDeptReq);
         syncDeptReq();
     }
+
+    const btnDir = document.getElementById('btnCreateDirector');
+    const modalEl = document.getElementById('addUserModal');
+    if (btnDir && modalEl && roleSel) {
+        const modal = new bootstrap.Modal(modalEl);
+        btnDir.addEventListener('click', function () {
+            roleSel.value = 'DIRECTOR';
+            syncDeptReq();
+            modal.show();
+        });
+    }
 });
 </script>
+<?php endif; ?>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

@@ -14,9 +14,10 @@ require_once __DIR__ . '/includes/form_helpers.php';
 require_reviewer();
 $currentUser = get_current_user_data();
 $isAdmin     = is_admin();
+$isDirector  = is_director();
 $isJdr       = is_jdr();
 $isHod       = is_hod();
-$isGlobal    = ($isAdmin || $isJdr);
+$isGlobal    = ($isAdmin || $isDirector || $isJdr);
 $db          = getDb();
 
 $currentYear   = get_current_annual_year();

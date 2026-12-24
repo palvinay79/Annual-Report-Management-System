@@ -8,9 +8,11 @@
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/functions.php';
 
-require_admin();
+require_admin_or_director();
 $db = getDb();
 $currentUser = get_current_user_data();
+$isAdmin = is_admin();
+$isDirector = is_director();
 $csrfToken = get_csrf_token();
 
 $mode             = trim($_GET['mode'] ?? '');
@@ -23,8 +25,11 @@ if (!in_array($mode, ['module', 'department'], true)) {
     $mode = ($selectedModuleId > 0) ? 'module' : 'department';
 }
 
-// Handle POST Actions (CSRF-Protected)
+// Handle POST Actions (CSRF-Protected, Admin Only)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!$isAdmin) {
+        redirect('assignments.php?error=' . urlencode('Director account has view-only access and cannot modify module assignments.'));
+    }
     if (!verify_csrf_token($_POST['csrf_token'] ?? null)) {
         redirect('assignments.php?error=' . urlencode('Security validation failed. Please refresh and try again.'));
     }
@@ -224,14 +229,21 @@ include __DIR__ . '/includes/header.php';
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 pb-2 border-bottom gap-2">
         <div>
             <h2 class="fw-bold mb-1">Assign Modules &amp; Sub-Modules</h2>
-            <p class="text-muted mb-0">Divide any module or sub-module across the exact departments that should submit it. Users automatically inherit their department's assignments.</p>
+            <p class="text-muted mb-0">
+                <?= $isAdmin ? 'Divide any module or sub-module across the exact departments that should submit it. Users automatically inherit their department\'s assignments.' : 'View which modules and sub-modules are assigned to each department (read-only).' ?>
+            </p>
         </div>
-        <div class="d-flex flex-wrap gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <?php if (!$isAdmin): ?>
+                <span class="badge bg-dark-subtle text-dark border fw-semibold py-2 px-2">
+                    <i class="bi bi-eye-fill me-1"></i>View-Only Mode
+                </span>
+            <?php endif; ?>
             <a href="<?= base_url('departments.php') ?>" class="btn btn-outline-secondary">
-                <i class="bi bi-buildings-fill me-1"></i> Manage Departments
+                <i class="bi bi-buildings-fill me-1"></i> <?= $isAdmin ? 'Manage Departments' : 'Departments' ?>
             </a>
             <a href="<?= base_url('modules.php') ?>" class="btn btn-outline-dark">
-                <i class="bi bi-boxes me-1"></i> Manage Modules
+                <i class="bi bi-boxes me-1"></i> <?= $isAdmin ? 'Manage Modules' : 'Modules' ?>
             </a>
         </div>
     </div>
@@ -326,11 +338,15 @@ include __DIR__ . '/includes/header.php';
                             <input type="hidden" name="target_module_id" value="<?= $selectedModuleId ?>">
 
                             <div class="d-flex justify-content-between align-items-center mb-2">
-                                <label class="form-label fw-semibold text-secondary mb-0">Select Departments for This Item</label>
-                                <div class="d-flex gap-2">
-                                    <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="btnCheckAllDepts">Select All</button>
-                                    <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" id="btnClearAllDepts">Clear</button>
-                                </div>
+                                <label class="form-label fw-semibold text-secondary mb-0">
+                                    <?= $isAdmin ? 'Select Departments for This Item' : 'Assigned Departments for This Item' ?>
+                                </label>
+                                <?php if ($isAdmin): ?>
+                                    <div class="d-flex gap-2">
+                                        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="btnCheckAllDepts">Select All</button>
+                                        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none text-secondary" id="btnClearAllDepts">Clear</button>
+                                    </div>
+                                <?php endif; ?>
                             </div>
 
                             <div class="list-group mb-4">
@@ -341,7 +357,7 @@ include __DIR__ . '/includes/header.php';
                                         $uCnt = $deptUserCounts[$did] ?? 0;
                                     ?>
                                     <label class="list-group-item d-flex align-items-center p-3 <?= $isChecked ? 'bg-primary-subtle border-primary-subtle' : '' ?>">
-                                        <input class="form-check-input me-3 fs-5 dept-check-input" type="checkbox" name="department_ids[]" value="<?= $did ?>" <?= $isChecked ? 'checked' : '' ?>>
+                                        <input class="form-check-input me-3 fs-5 dept-check-input" type="checkbox" name="department_ids[]" value="<?= $did ?>" <?= $isChecked ? 'checked' : '' ?> <?= !$isAdmin ? 'disabled' : '' ?>>
                                         <div class="flex-grow-1">
                                             <div class="fw-semibold text-dark">
                                                 <?= htmlspecialchars($d['name']) ?>
@@ -355,9 +371,11 @@ include __DIR__ . '/includes/header.php';
                                 <?php endforeach; ?>
                             </div>
 
-                            <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold shadow-sm">
-                                <i class="bi bi-save-fill me-1"></i> Save Assigned Departments
-                            </button>
+                            <?php if ($isAdmin): ?>
+                                <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold shadow-sm">
+                                    <i class="bi bi-save-fill me-1"></i> Save Assigned Departments
+                                </button>
+                            <?php endif; ?>
                         </form>
 
                     <?php else: ?>
@@ -398,7 +416,7 @@ include __DIR__ . '/includes/header.php';
                                         $subs = $subModulesByParent[(int)$tm['id']] ?? [];
                                     ?>
                                     <label class="list-group-item d-flex align-items-center p-3 <?= $isAssigned ? 'bg-primary-subtle border-primary-subtle' : '' ?>">
-                                        <input class="form-check-input me-3 fs-5" type="checkbox" name="module_ids[]" value="<?= (int)$tm['id'] ?>" <?= $isAssigned ? 'checked' : '' ?>>
+                                        <input class="form-check-input me-3 fs-5" type="checkbox" name="module_ids[]" value="<?= (int)$tm['id'] ?>" <?= $isAssigned ? 'checked' : '' ?> <?= !$isAdmin ? 'disabled' : '' ?>>
                                         <div class="flex-grow-1">
                                             <div class="d-flex align-items-center gap-2">
                                                 <i class="bi <?= htmlspecialchars($tm['icon'] ?: 'bi-box-seam') ?> text-primary"></i>
@@ -415,7 +433,7 @@ include __DIR__ . '/includes/header.php';
                                     <?php foreach ($subs as $sm): ?>
                                         <?php $smAssigned = in_array((int)$sm['id'], $assignedModuleIds, true); ?>
                                         <label class="list-group-item d-flex align-items-center py-2 px-3 ps-5 <?= $smAssigned ? 'bg-primary-subtle border-primary-subtle' : 'bg-light bg-opacity-50' ?>">
-                                            <input class="form-check-input me-2" type="checkbox" name="module_ids[]" value="<?= (int)$sm['id'] ?>" <?= $smAssigned ? 'checked' : '' ?>>
+                                            <input class="form-check-input me-2" type="checkbox" name="module_ids[]" value="<?= (int)$sm['id'] ?>" <?= $smAssigned ? 'checked' : '' ?> <?= !$isAdmin ? 'disabled' : '' ?>>
                                             <i class="bi bi-arrow-return-right text-muted me-2 small"></i>
                                             <div class="flex-grow-1">
                                                 <span class="fw-semibold text-dark small"><?= htmlspecialchars($sm['name']) ?></span>
@@ -425,9 +443,11 @@ include __DIR__ . '/includes/header.php';
                                 <?php endforeach; ?>
                             </div>
 
-                            <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold shadow-sm">
-                                <i class="bi bi-save-fill me-1"></i> Save Department Assignments
-                            </button>
+                            <?php if ($isAdmin): ?>
+                                <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold shadow-sm">
+                                    <i class="bi bi-save-fill me-1"></i> Save Department Assignments
+                                </button>
+                            <?php endif; ?>
                         </form>
                     <?php endif; ?>
                 </div>
@@ -484,13 +504,15 @@ include __DIR__ . '/includes/header.php';
                                 <th>Department</th>
                                 <th>Users</th>
                                 <th>Assigned</th>
-                                <th class="text-end">Action</th>
+                                <?php if ($isAdmin): ?>
+                                    <th class="text-end">Action</th>
+                                <?php endif; ?>
                             </tr>
                         </thead>
                         <tbody>
                             <?php if (empty($assignmentsList)): ?>
                                 <tr>
-                                    <td colspan="5" class="text-center py-5 text-muted">
+                                    <td colspan="<?= $isAdmin ? 5 : 4 ?>" class="text-center py-5 text-muted">
                                         <i class="bi bi-building-slash fs-2 d-block mb-2 opacity-50"></i>
                                         No active assignments match the selected filter.
                                     </td>
@@ -518,20 +540,28 @@ include __DIR__ . '/includes/header.php';
                                             </div>
                                         </td>
                                         <td>
-                                            <a href="<?= base_url('module-users.php?module_id=' . (int)$item['module_id']) ?>" class="badge bg-light text-dark border text-decoration-none">
-                                                <i class="bi bi-people me-1 text-primary"></i><?= (int)$item['dept_user_count'] ?>
-                                            </a>
+                                            <?php if ($isAdmin): ?>
+                                                <a href="<?= base_url('module-users.php?module_id=' . (int)$item['module_id']) ?>" class="badge bg-light text-dark border text-decoration-none">
+                                                    <i class="bi bi-people me-1 text-primary"></i><?= (int)$item['dept_user_count'] ?>
+                                                </a>
+                                            <?php else: ?>
+                                                <span class="badge bg-light text-dark border">
+                                                    <i class="bi bi-people me-1 text-primary"></i><?= (int)$item['dept_user_count'] ?>
+                                                </span>
+                                            <?php endif; ?>
                                         </td>
                                         <td class="text-muted fs-8"><?= format_date($item['assigned_at']) ?></td>
-                                        <td class="text-end">
-                                            <button type="button"
-                                                    class="btn btn-sm btn-outline-danger btn-revoke-assign"
-                                                    data-id="<?= (int)$item['id'] ?>"
-                                                    data-dept="<?= htmlspecialchars($item['dept_name'], ENT_QUOTES) ?>"
-                                                    data-mod="<?= htmlspecialchars($item['module_name'], ENT_QUOTES) ?>">
-                                                <i class="bi bi-x-circle me-1"></i>Revoke
-                                            </button>
-                                        </td>
+                                        <?php if ($isAdmin): ?>
+                                            <td class="text-end">
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-danger btn-revoke-assign"
+                                                        data-id="<?= (int)$item['id'] ?>"
+                                                        data-dept="<?= htmlspecialchars($item['dept_name'], ENT_QUOTES) ?>"
+                                                        data-mod="<?= htmlspecialchars($item['module_name'], ENT_QUOTES) ?>">
+                                                    <i class="bi bi-x-circle me-1"></i>Revoke
+                                                </button>
+                                            </td>
+                                        <?php endif; ?>
                                     </tr>
                                 <?php endforeach; ?>
                             <?php endif; ?>
@@ -543,6 +573,7 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if ($isAdmin): ?>
 <!-- Revoke Confirmation Modal -->
 <div class="modal fade" id="revokeAssignModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
@@ -586,5 +617,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 </script>
+<?php endif; ?>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>
