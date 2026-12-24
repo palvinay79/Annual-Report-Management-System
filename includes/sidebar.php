@@ -162,6 +162,13 @@ if (!empty($user['full_name'])) {
                     <?php endif; ?>
                 </a>
             </li>
+            <li class="nav-item">
+                <a href="<?= base_url('clear-submissions.php') ?>" class="nav-link <?= is_active('clear-submissions.php', $path) ? 'active' : '' ?>" title="Temporary testing tool to clear form submissions">
+                    <i class="bi bi-trash3-fill text-danger"></i>
+                    <span class="sidebar-link-text">Clear Submissions</span>
+                    <span class="badge bg-danger bg-opacity-25 text-danger-emphasis border border-danger border-opacity-25 ms-auto fs-9">Temp</span>
+                </a>
+            </li>
         <?php elseif ($isJdr): ?>
             <li class="nav-heading">JDR Approval Office</li>
             <li class="nav-item">
