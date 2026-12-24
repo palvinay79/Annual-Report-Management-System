@@ -266,6 +266,7 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
                 name VARCHAR(150) NOT NULL UNIQUE,
                 code VARCHAR(50) NOT NULL UNIQUE,
                 description TEXT NULL,
+                reports_to ENUM('incharge','jdr') NOT NULL DEFAULT 'incharge',
                 is_active TINYINT(1) NOT NULL DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME NULL
@@ -284,13 +285,16 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
             ");
 
-            // Ensure legacy departments table has description & updated_at
+            // Ensure legacy departments table has description, reports_to & updated_at
             $deptCols = [];
             foreach ($pdo->query("SHOW COLUMNS FROM departments")->fetchAll() as $c) {
                 $deptCols[] = strtolower($c['Field']);
             }
             if (!in_array('description', $deptCols, true)) {
                 $pdo->exec("ALTER TABLE departments ADD COLUMN description TEXT NULL AFTER code");
+            }
+            if (!in_array('reports_to', $deptCols, true)) {
+                $pdo->exec("ALTER TABLE departments ADD COLUMN reports_to ENUM('incharge','jdr') NOT NULL DEFAULT 'incharge' AFTER description");
             }
             if (!in_array('updated_at', $deptCols, true)) {
                 $pdo->exec("ALTER TABLE departments ADD COLUMN updated_at DATETIME NULL AFTER created_at");
@@ -302,6 +306,7 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
                 name TEXT NOT NULL UNIQUE,
                 code TEXT NOT NULL UNIQUE,
                 description TEXT,
+                reports_to TEXT NOT NULL DEFAULT 'incharge',
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 updated_at DATETIME NULL
@@ -319,6 +324,22 @@ function ensureDepartmentSchema(PDO $pdo, string $driver): void {
                 FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE SET NULL
             );
             ");
+
+            // Ensure existing SQLite departments table has reports_to
+            $deptCols = [];
+            foreach ($pdo->query("PRAGMA table_info(departments)")->fetchAll() as $c) {
+                $deptCols[] = strtolower($c['name']);
+            }
+            if (!in_array('reports_to', $deptCols, true)) {
+                $pdo->exec("ALTER TABLE departments ADD COLUMN reports_to TEXT NOT NULL DEFAULT 'incharge'");
+            }
+        }
+
+        // One-time backfill setting existing JDR department to reports_to = 'jdr'
+        if (get_app_setting($pdo, 'departments_reports_to_v1') !== '1') {
+            $stmtBackfill = $pdo->prepare("UPDATE departments SET reports_to = 'jdr' WHERE UPPER(code) = :code OR UPPER(name) = 'JDR'");
+            $stmtBackfill->execute([':code' => DEPT_JDR_CODE]);
+            set_app_setting($pdo, 'departments_reports_to_v1', '1');
         }
 
         // Run initial seed & legacy migration strictly ONCE so admin deletions/changes are always respected

@@ -19,8 +19,10 @@ $isHod = is_hod();
 $isJdrDeptUser = is_jdr_department(
     isset($user['department_id']) ? (int)$user['department_id'] : null,
     $user['department_code'] ?? null,
-    $user['department'] ?? null
+    $user['department'] ?? null,
+    $user['department_reports_to'] ?? null
 );
+$isHodReviewer = ($isHod && !$isJdrDeptUser);
 $db = getDb();
 
 $currentYear   = get_current_annual_year();
@@ -74,13 +76,13 @@ if ($isAdmin) {
     $allModules = $stmtMods->fetchAll();
 } elseif ($isJdr) {
     $stmtJStats = $db->prepare("
-        SELECT s.status, d.code AS dept_code, d.name AS dept_name, COUNT(*) AS cnt
+        SELECT s.status, d.code AS dept_code, d.name AS dept_name, d.reports_to AS dept_reports_to, COUNT(*) AS cnt
         FROM form_submissions s
         JOIN users u ON u.id = s.user_id
         LEFT JOIN departments d ON d.id = u.department_id
         WHERE s.annual_year_id = :yid
           AND s.status IN ('forwarded_to_jdr', 'returned_by_jdr', 'jdr_approved')
-        GROUP BY s.status, d.code, d.name
+        GROUP BY s.status, d.code, d.name, d.reports_to
     ");
     $stmtJStats->execute([':yid' => $currentYearId]);
     foreach ($stmtJStats->fetchAll() as $jr) {
@@ -88,7 +90,7 @@ if ($isAdmin) {
         $jdrStats['total'] += $cnt;
         if ($jr['status'] === 'forwarded_to_jdr') {
             $jdrStats['pending'] += $cnt;
-            if (is_jdr_department(null, $jr['dept_code'] ?? null, $jr['dept_name'] ?? null)) {
+            if (is_jdr_department(null, $jr['dept_code'] ?? null, $jr['dept_name'] ?? null, $jr['dept_reports_to'] ?? null)) {
                 $jdrStats['direct_pending'] += $cnt;
             }
         } elseif ($jr['status'] === 'returned_by_jdr') {
@@ -101,7 +103,7 @@ if ($isAdmin) {
     $stmtJQueue = $db->prepare("
         SELECT s.*,
                u.full_name AS user_name, u.email AS user_email, u.department_id AS user_dept_id,
-               d.name AS dept_name, d.code AS dept_code,
+               d.name AS dept_name, d.code AS dept_code, d.reports_to AS dept_reports_to,
                m.name AS module_name, m.code AS module_code,
                pm.name AS parent_module_name,
                ay.year_label AS annual_year_label
@@ -136,7 +138,7 @@ if ($isAdmin) {
         ORDER BY ay.year_label DESC, d.name ASC, m.name ASC
     ");
     $previousReports = $stmtPrev->fetchAll();
-} elseif ($isHod) {
+} elseif ($isHodReviewer) {
     $hodDeptId = (int)($user['department_id'] ?? 0);
     if ($hodDeptId > 0) {
         $stmtNodalCnt = $db->prepare("SELECT COUNT(*) FROM users WHERE department_id = :did AND role IN ('NODAL_OFFICER', 'USER') AND approval_status = 'approved' AND is_active = 1");
@@ -308,6 +310,9 @@ include __DIR__ . '/includes/header.php';
                     <span class="badge bg-warning text-dark text-uppercase"><i class="bi bi-patch-check-fill me-1"></i>JDR Incharge</span>
                 <?php elseif ($isHod): ?>
                     <span class="badge bg-info bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-badge-fill me-1"></i>HOD / Incharge</span>
+                    <?php if ($isJdrDeptUser): ?>
+                        <span class="badge bg-warning text-dark"><i class="bi bi-arrow-right-circle-fill me-1"></i>JDR Dept Direct</span>
+                    <?php endif; ?>
                 <?php else: ?>
                     <span class="badge bg-primary bg-opacity-75 text-white text-uppercase"><i class="bi bi-person-workspace me-1"></i>Nodal Officer</span>
                     <?php if ($isJdrDeptUser): ?>
@@ -332,13 +337,13 @@ include __DIR__ . '/includes/header.php';
                     <?php if (!empty($user['department'])): ?>
                         &bull; <span class="text-white fw-semibold"><?= htmlspecialchars($user['department']) ?></span>
                     <?php endif; ?>
-                <?php elseif ($isHod): ?>
+                <?php elseif ($isHodReviewer): ?>
                     Review department submissions from Nodal Officers, return for revision with remarks, or approve &amp; forward to JDR Incharge.
                     <?php if (!empty($user['department'])): ?>
                         &bull; <span class="text-white fw-semibold"><?= htmlspecialchars($user['department']) ?></span>
                     <?php endif; ?>
                 <?php else: ?>
-                    <?= htmlspecialchars($user['designation'] ?: 'Nodal Officer') ?>
+                    <?= htmlspecialchars($user['designation'] ?: ($isHod ? 'HOD / Incharge' : 'Nodal Officer')) ?>
                     <?php if (!empty($user['department'])): ?>
                         &bull; <span class="text-white fw-semibold"><?= htmlspecialchars($user['department']) ?></span>
                     <?php endif; ?>
@@ -376,7 +381,7 @@ include __DIR__ . '/includes/header.php';
                     <i class="bi bi-person-circle me-1 text-primary"></i> My Profile
                 </a>
             </div>
-        <?php elseif ($isHod): ?>
+        <?php elseif ($isHodReviewer): ?>
             <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
                 <a href="<?= base_url('hod-reviews.php') ?>" class="btn btn-warning btn-sm fw-semibold">
                     <i class="bi bi-clipboard2-check-fill me-1"></i> Review Queue (<?= $hodStats['pending'] ?>)
@@ -767,7 +772,7 @@ include __DIR__ . '/includes/header.php';
                             <?php foreach ($jdrQueue as $jq): ?>
                                 <?php
                                     $jqMeta = get_submission_status_meta($jq['status']);
-                                    $isDirectJdr = is_jdr_department((int)($jq['user_dept_id'] ?? 0), $jq['dept_code'] ?? null, $jq['dept_name'] ?? null);
+                                    $isDirectJdr = is_jdr_department((int)($jq['user_dept_id'] ?? 0), $jq['dept_code'] ?? null, $jq['dept_name'] ?? null, $jq['dept_reports_to'] ?? null);
                                     $needsJdrAct = ($jq['status'] === 'forwarded_to_jdr');
                                 ?>
                                 <tr>
@@ -855,7 +860,7 @@ include __DIR__ . '/includes/header.php';
             <?php endif; ?>
         </div>
 
-    <?php elseif ($isHod): ?>
+    <?php elseif ($isHodReviewer): ?>
         <!-- ================= HOD / INCHARGE VIEW ================= -->
         <div class="row g-3 mb-4">
             <div class="col-6 col-lg-3">

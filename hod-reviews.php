@@ -178,6 +178,7 @@ if ($isGlobal || $hodDeptId > 0) {
                u.department_id AS user_department_id,
                d.name AS department_name,
                d.code AS department_code,
+               d.reports_to AS department_reports_to,
                m.name AS module_name,
                m.code AS module_code,
                pm.name AS parent_module_name,
@@ -523,7 +524,8 @@ include __DIR__ . '/includes/header.php';
                                     $isDirectJdr = is_jdr_department(
                                         !empty($s['user_department_id']) ? (int)$s['user_department_id'] : null,
                                         $s['department_code'] ?? null,
-                                        $s['department_name'] ?? null
+                                        $s['department_name'] ?? null,
+                                        $s['department_reports_to'] ?? null
                                     );
                                     $needsAct = $isJdr
                                         ? ($isCurYr && $s['status'] === 'forwarded_to_jdr')

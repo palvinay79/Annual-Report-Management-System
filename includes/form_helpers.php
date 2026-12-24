@@ -535,6 +535,7 @@ function get_submission_bundle(PDO $db, int $submissionId): ?array {
                u.role AS user_role, u.department_id AS user_department_id,
                COALESCE(d.name, u.department) AS user_department_name,
                d.code AS user_department_code,
+               d.reports_to AS user_department_reports_to,
                hod.full_name AS hod_reviewer_name, hod.email AS hod_reviewer_email,
                jdr.full_name AS jdr_reviewer_name, jdr.email AS jdr_reviewer_email,
                m.name AS module_name, m.code AS module_code, m.icon AS module_icon,
@@ -688,7 +689,7 @@ function process_user_form_submission(
 
     // Look up submitting user's department to decide HOD/Incharge vs direct-to-JDR routing
     $stmtUserDept = $db->prepare("
-        SELECT u.department_id, d.code AS dept_code, d.name AS dept_name
+        SELECT u.department_id, d.code AS dept_code, d.name AS dept_name, d.reports_to AS dept_reports_to
         FROM users u
         LEFT JOIN departments d ON d.id = u.department_id
         WHERE u.id = :uid
@@ -699,7 +700,8 @@ function process_user_form_submission(
     $isJdrDeptUser = is_jdr_department(
         !empty($userDeptRow['department_id']) ? (int)$userDeptRow['department_id'] : null,
         $userDeptRow['dept_code'] ?? null,
-        $userDeptRow['dept_name'] ?? null
+        $userDeptRow['dept_name'] ?? null,
+        $userDeptRow['dept_reports_to'] ?? null
     );
 
     // Check if submission exists already for this module, user, and annual year

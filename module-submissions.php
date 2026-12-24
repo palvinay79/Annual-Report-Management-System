@@ -147,7 +147,7 @@ if ($dateTo !== '') {
 $sql = "
     SELECT s.*,
            u.full_name AS user_name, u.email AS user_email, u.designation AS user_desig, u.department_id AS user_dept_id,
-           d.name AS department_name, d.code AS department_code,
+           d.name AS department_name, d.code AS department_code, d.reports_to AS department_reports_to,
            m.name AS module_name, m.code AS module_code, m.icon AS module_icon, m.parent_id AS module_parent_id, m.display_order AS module_display_order,
            pm.name AS parent_module_name, pm.display_order AS parent_display_order,
            ay.year_label AS annual_year_label, ay.is_current AS annual_year_is_current,
@@ -203,7 +203,7 @@ foreach ($submissions as $s) {
         $groupedByDept[$dKey] = [
             'id'           => $dKey,
             'name'         => $deptLabel,
-            'is_jdr_dept'  => is_jdr_department($dKey ?: null, $s['department_code'] ?? null, $s['department_name'] ?? null),
+            'is_jdr_dept'  => is_jdr_department($dKey ?: null, $s['department_code'] ?? null, $s['department_name'] ?? null, $s['department_reports_to'] ?? null),
             'modules'      => [],
             'jdr_approved' => 0,
             'pending'      => 0,
@@ -512,7 +512,7 @@ include __DIR__ . '/includes/header.php';
                                     <?php
                                         $stMeta = get_submission_status_meta($s['status']);
                                         $subCode = format_submission_code((int)$s['id']);
-                                        $isDirectJdr = is_jdr_department((int)($s['user_dept_id'] ?? 0), $s['department_code'] ?? null, $s['department_name'] ?? null);
+                                        $isDirectJdr = is_jdr_department((int)($s['user_dept_id'] ?? 0), $s['department_code'] ?? null, $s['department_name'] ?? null, $s['department_reports_to'] ?? null);
                                     ?>
                                     <tr>
                                         <td>
@@ -728,7 +728,7 @@ include __DIR__ . '/includes/header.php';
                             <?php
                                 $stMeta  = get_submission_status_meta($s['status']);
                                 $subCode = format_submission_code((int)$s['id']);
-                                $isDirectJdr = is_jdr_department((int)($s['user_dept_id'] ?? 0), $s['department_code'] ?? null, $s['department_name'] ?? null);
+                                $isDirectJdr = is_jdr_department((int)($s['user_dept_id'] ?? 0), $s['department_code'] ?? null, $s['department_name'] ?? null, $s['department_reports_to'] ?? null);
                             ?>
                             <tr>
                                 <td>

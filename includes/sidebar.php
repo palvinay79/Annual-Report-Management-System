@@ -11,6 +11,13 @@ $user = get_current_user_data();
 $isAdmin = is_admin();
 $isJdr = is_jdr();
 $isHod = is_hod();
+$isJdrDeptUser = $user ? is_jdr_department(
+    !empty($user['department_id']) ? (int)$user['department_id'] : null,
+    $user['department_code'] ?? null,
+    $user['department'] ?? null,
+    $user['department_reports_to'] ?? null
+) : false;
+$isHodReviewer = ($isHod && !$isJdrDeptUser);
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
 
 function is_active(string $targetFile, string $currentPath): string {
@@ -24,12 +31,12 @@ $jdrPendingCount = 0;
 $adminSubmissionsCount = 0;
 $adminJdrApprovedCount = 0;
 $adminReviewQueueCount = 0;
-if ($user && !$isAdmin && !$isJdr && !$isHod) {
+if ($user && !$isAdmin && !$isJdr && !$isHodReviewer) {
     $sidebarMyModules = get_user_assigned_modules((int)$user['id']);
 } elseif ($user && $isJdr) {
     $activeYr = get_current_annual_year();
     $jdrPendingCount = get_jdr_pending_count($activeYr ? (int)$activeYr['id'] : 0);
-} elseif ($user && $isHod) {
+} elseif ($user && $isHodReviewer) {
     $deptId = (int)($user['department_id'] ?? 0);
     if ($deptId > 0) {
         $activeYr = get_current_annual_year();
@@ -187,7 +194,7 @@ if (!empty($user['full_name'])) {
                     <span class="sidebar-link-text">Previous Reports</span>
                 </a>
             </li>
-        <?php elseif ($isHod): ?>
+        <?php elseif ($isHodReviewer): ?>
             <li class="nav-heading">Department Review</li>
             <li class="nav-item">
                 <a href="<?= base_url('hod-reviews.php') ?>" class="nav-link <?= (is_active('hod-reviews.php', $path) || is_active('submission-details.php', $path)) ? 'active' : '' ?>">

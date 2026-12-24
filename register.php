@@ -63,6 +63,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'Please select a valid active Department.';
                 } else {
                     $formData['department'] = $selectedDept['name'];
+                    $selectedDeptIsJdr = is_jdr_department(
+                        (int)$selectedDept['id'],
+                        $selectedDept['code'] ?? null,
+                        $selectedDept['name'] ?? null,
+                        $selectedDept['reports_to'] ?? null
+                    );
+                    if ($formData['role'] === ROLE_NODAL && $selectedDeptIsJdr) {
+                        $errors[] = 'The selected department reports directly to JDR. Please register as HOD / Incharge for this department.';
+                    }
                 }
             }
         }
@@ -143,7 +152,12 @@ $csrfToken = get_csrf_token();
                     <?php if ($success): ?>
                         <?php
                             $registeredRoleLabel = get_role_label($formData['role']);
-                            $isJdrDeptReg = is_jdr_department((int)$formData['department_id']);
+                            $isJdrDeptReg = is_jdr_department(
+                                (int)$formData['department_id'],
+                                $selectedDept['code'] ?? null,
+                                $selectedDept['name'] ?? null,
+                                $selectedDept['reports_to'] ?? null
+                            );
                         ?>
                         <div class="text-center py-3">
                             <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success-subtle text-success mb-3" style="width: 64px; height: 64px;">
@@ -159,10 +173,10 @@ $csrfToken = get_csrf_token();
                             <div class="alert alert-info text-start small mb-4">
                                 <i class="bi bi-info-circle-fill me-2"></i>
                                 Once approved by the Administrator, you can sign in using <strong><?= htmlspecialchars($formData['email']) ?></strong>
-                                <?php if ($formData['role'] === ROLE_HOD): ?>
+                                <?php if ($formData['role'] === ROLE_HOD && $isJdrDeptReg): ?>
+                                    and fill out &amp; submit your department modules directly to the JDR Incharge for final approval.
+                                <?php elseif ($formData['role'] === ROLE_HOD): ?>
                                     and review, return for revision, or approve &amp; forward submissions from Nodal Officers in your department to the JDR Incharge.
-                                <?php elseif ($isJdrDeptReg): ?>
-                                    and fill out &amp; submit JDR department modules directly to the JDR Incharge for approval.
                                 <?php else: ?>
                                     and fill out &amp; submit the annual reporting modules assigned to your department for your HOD / Incharge's review.
                                 <?php endif; ?>
@@ -199,7 +213,7 @@ $csrfToken = get_csrf_token();
                                                 <i class="bi bi-person-workspace fs-5 arms-role-icon"></i>
                                                 <span>Nodal Officer</span>
                                             </div>
-                                            <div class="small fw-normal arms-role-desc">Fill &amp; submit department modules (JDR dept sends directly to JDR)</div>
+                                            <div class="small fw-normal arms-role-desc">Fill &amp; submit department modules to your HOD / Incharge</div>
                                         </label>
                                     </div>
                                     <div class="col-sm-6">
@@ -209,7 +223,7 @@ $csrfToken = get_csrf_token();
                                                 <i class="bi bi-person-badge-fill fs-5 arms-role-icon"></i>
                                                 <span>HOD / Incharge</span>
                                             </div>
-                                            <div class="small fw-normal arms-role-desc">Review, return with remarks, or forward to JDR Incharge</div>
+                                            <div class="small fw-normal arms-role-desc">Review dept. submissions or submit directly to JDR Incharge</div>
                                         </label>
                                     </div>
                                 </div>
@@ -228,15 +242,42 @@ $csrfToken = get_csrf_token();
 
                                 <div class="col-md-6">
                                     <label for="reg-department" class="form-label fw-semibold small text-secondary text-uppercase">Department <span class="text-danger">*</span></label>
+                                    <?php
+                                        $deptOptionsJs = [];
+                                        foreach ($activeDepts as $dept) {
+                                            $isJdrOpt = is_jdr_department(
+                                                (int)$dept['id'],
+                                                $dept['code'] ?? null,
+                                                $dept['name'] ?? null,
+                                                $dept['reports_to'] ?? null
+                                            );
+                                            $deptOptionsJs[] = [
+                                                'id'         => (int)$dept['id'],
+                                                'name'       => (string)$dept['name'],
+                                                'reports_to' => $isJdrOpt ? 'jdr' : 'incharge',
+                                            ];
+                                        }
+                                    ?>
                                     <select class="form-select" id="reg-department" name="department_id" required>
                                         <option value="">-- Select Your Department --</option>
-                                        <?php foreach ($activeDepts as $dept): ?>
-                                            <option value="<?= (int)$dept['id'] ?>" <?= ((int)$formData['department_id'] === (int)$dept['id']) ? 'selected' : '' ?>>
-                                                <?= htmlspecialchars($dept['name']) ?>
+                                        <?php foreach ($deptOptionsJs as $opt): ?>
+                                            <?php
+                                                if ($formData['role'] === ROLE_NODAL && $opt['reports_to'] === 'jdr') {
+                                                    continue;
+                                                }
+                                            ?>
+                                            <option value="<?= $opt['id'] ?>" data-reports-to="<?= $opt['reports_to'] ?>" <?= ((int)$formData['department_id'] === $opt['id']) ? 'selected' : '' ?>>
+                                                <?= htmlspecialchars($opt['name']) ?>
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <div class="form-text fs-9">Selecting <strong>JDR</strong> routes Nodal Officer submissions directly to JDR Incharge.</div>
+                                    <div class="form-text fs-9" id="reg-dept-help">
+                                        <?php if ($formData['role'] === ROLE_HOD): ?>
+                                            All active departments are shown. Departments reporting directly to <strong>JDR</strong> submit straight to JDR Incharge.
+                                        <?php else: ?>
+                                            Showing departments that have a Nodal Officer reporting to a HOD / Incharge.
+                                        <?php endif; ?>
+                                    </div>
                                 </div>
 
                                 <div class="col-md-6">
@@ -290,5 +331,60 @@ $csrfToken = get_csrf_token();
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<?php if (!$success): ?>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const allDepartments = <?= json_encode($deptOptionsJs ?? [], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+    const roleNodal = document.getElementById('role-nodal');
+    const roleHod = document.getElementById('role-hod');
+    const deptSelect = document.getElementById('reg-department');
+    const deptHelp = document.getElementById('reg-dept-help');
+
+    if (!roleNodal || !roleHod || !deptSelect) return;
+
+    function filterDepartmentsByRole() {
+        const isHod = roleHod.checked;
+        const previousValue = deptSelect.value;
+
+        deptSelect.innerHTML = '';
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '-- Select Your Department --';
+        deptSelect.appendChild(placeholder);
+
+        let restoredSelection = false;
+        allDepartments.forEach(function (dept) {
+            if (!isHod && dept.reports_to === 'jdr') {
+                return;
+            }
+            const opt = document.createElement('option');
+            opt.value = String(dept.id);
+            opt.textContent = dept.name;
+            opt.dataset.reportsTo = dept.reports_to;
+            if (String(dept.id) === previousValue) {
+                opt.selected = true;
+                restoredSelection = true;
+            }
+            deptSelect.appendChild(opt);
+        });
+
+        if (!restoredSelection) {
+            deptSelect.value = '';
+        }
+
+        if (deptHelp) {
+            if (isHod) {
+                deptHelp.innerHTML = 'All active departments are shown. Departments reporting directly to <strong>JDR</strong> submit straight to JDR Incharge.';
+            } else {
+                deptHelp.innerHTML = 'Showing departments that have a Nodal Officer reporting to a HOD / Incharge.';
+            }
+        }
+    }
+
+    roleNodal.addEventListener('change', filterDepartmentsByRole);
+    roleHod.addEventListener('change', filterDepartmentsByRole);
+});
+</script>
+<?php endif; ?>
 </body>
 </html>

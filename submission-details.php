@@ -59,7 +59,8 @@ $subIsCurYear = !isset($sub['annual_year_is_current']) || $sub['annual_year_is_c
 $isDirectJdr  = is_jdr_department(
     !empty($sub['user_department_id']) ? (int)$sub['user_department_id'] : null,
     $sub['user_department_code'] ?? null,
-    $sub['user_department_name'] ?? null
+    $sub['user_department_name'] ?? null,
+    $sub['user_department_reports_to'] ?? null
 );
 
 // Handle POST Actions (CSRF-Protected)

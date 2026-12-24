@@ -113,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <label for="login-email" class="form-label fw-semibold small text-secondary text-uppercase">Email Address</label>
                             <div class="input-group">
                                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-envelope"></i></span>
-                                <input type="email" class="form-control border-start-0 ps-0" id="login-email" name="email" placeholder="Enter your email address" required>
+                                <input type="email" class="form-control border-start-0 ps-2" id="login-email" name="email" placeholder="Enter your email address" required>
                             </div>
                         </div>
 
@@ -121,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <label for="login-password" class="form-label fw-semibold small text-secondary text-uppercase">Password</label>
                             <div class="input-group">
                                 <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-lock"></i></span>
-                                <input type="password" class="form-control border-start-0 ps-0" id="login-password" name="password" placeholder="Enter your password" required>
+                                <input type="password" class="form-control border-start-0 ps-2" id="login-password" name="password" placeholder="Enter your password" required>
                             </div>
                         </div>
 

@@ -46,6 +46,7 @@ CREATE TABLE departments (
     name VARCHAR(150) NOT NULL UNIQUE,
     code VARCHAR(50) NOT NULL UNIQUE,
     description TEXT NULL,
+    reports_to ENUM('incharge', 'jdr') NOT NULL DEFAULT 'incharge',
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NULL

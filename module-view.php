@@ -20,8 +20,16 @@ if (!$moduleId) {
     redirect('dashboard.php?error=No+module+selected');
 }
 
-// HOD / Incharge and JDR Incharge review submissions rather than filling forms directly
-if ((is_hod() || is_jdr()) && !$isPreview) {
+$isJdrDeptUser = is_jdr_department(
+    !empty($user['department_id']) ? (int)$user['department_id'] : null,
+    $user['department_code'] ?? null,
+    $user['department'] ?? null,
+    $user['department_reports_to'] ?? null
+);
+
+// Standard HOD / Incharge and JDR Incharge review submissions rather than filling forms directly.
+// Exception: HOD / Incharge of a department reporting directly to JDR fills & submits directly to JDR.
+if ((is_jdr() || (is_hod() && !$isJdrDeptUser)) && !$isPreview) {
     redirect('hod-reviews.php?module_id=' . $moduleId);
 }
 
@@ -45,12 +53,6 @@ if (!$isAdmin) {
         redirect('dashboard.php?error=' . urlencode('You do not have access to this module. Modules are accessible only if assigned to your registered Department.'));
     }
 }
-
-$isJdrDeptUser = is_jdr_department(
-    !empty($user['department_id']) ? (int)$user['department_id'] : null,
-    $user['department_code'] ?? null,
-    $user['department'] ?? null
-);
 
 // Annual Reporting Years
 $currentYear = get_current_annual_year();

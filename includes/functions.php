@@ -155,21 +155,29 @@ function get_annual_year_by_id(int $yearId): ?array {
 }
 
 /**
- * Checks whether a department represents the JDR department (submissions route directly to JDR Incharge).
+ * Checks whether a department reports directly to the JDR Incharge
+ * (either explicitly configured via reports_to = 'jdr' or the legacy JDR department).
  */
-function is_jdr_department(?int $departmentId, ?string $deptCode = null, ?string $deptName = null): bool {
+function is_jdr_department(?int $departmentId, ?string $deptCode = null, ?string $deptName = null, ?string $reportsTo = null): bool {
+    if ($reportsTo !== null && trim($reportsTo) !== '') {
+        return strtolower(trim($reportsTo)) === 'jdr';
+    }
+    if ($departmentId && $departmentId > 0) {
+        $dept = get_department_by_id($departmentId);
+        if ($dept) {
+            $rt = strtolower(trim((string)($dept['reports_to'] ?? '')));
+            if ($rt !== '') {
+                return $rt === 'jdr';
+            }
+            return (strtoupper(trim((string)($dept['code'] ?? ''))) === DEPT_JDR_CODE)
+                || (strtoupper(trim((string)($dept['name'] ?? ''))) === 'JDR');
+        }
+    }
     if ($deptCode !== null && strtoupper(trim($deptCode)) === DEPT_JDR_CODE) {
         return true;
     }
     if ($deptName !== null && strtoupper(trim($deptName)) === 'JDR') {
         return true;
-    }
-    if ($departmentId && $departmentId > 0 && $deptCode === null && $deptName === null) {
-        $dept = get_department_by_id($departmentId);
-        if ($dept) {
-            return (strtoupper(trim((string)($dept['code'] ?? ''))) === DEPT_JDR_CODE)
-                || (strtoupper(trim((string)($dept['name'] ?? ''))) === 'JDR');
-        }
     }
     return false;
 }

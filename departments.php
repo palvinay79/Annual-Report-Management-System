@@ -28,6 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $code       = strtoupper(preg_replace('/[^A-Za-z0-9_\-]/', '_', trim($_POST['code'] ?? '')));
             $desc       = trim($_POST['description'] ?? '');
             $inchargeId = !empty($_POST['incharge_user_id']) ? (int)$_POST['incharge_user_id'] : 0;
+            $reportsTo  = (($_POST['reports_to'] ?? 'incharge') === 'jdr') ? 'jdr' : 'incharge';
             $isAct      = isset($_POST['is_active']) ? 1 : 1; // New departments default active
 
             if ($name === '') {
@@ -61,16 +62,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $db->beginTransaction();
             $stmt = $db->prepare("
-                INSERT INTO departments (name, code, description, is_active, created_at, updated_at)
-                VALUES (:name, :code, :desc, :act, :cat, :uat)
+                INSERT INTO departments (name, code, description, reports_to, is_active, created_at, updated_at)
+                VALUES (:name, :code, :desc, :reports_to, :act, :cat, :uat)
             ");
             $stmt->execute([
-                ':name' => $name,
-                ':code' => $code,
-                ':desc' => $desc !== '' ? $desc : null,
-                ':act'  => $isAct,
-                ':cat'  => $now,
-                ':uat'  => $now,
+                ':name'       => $name,
+                ':code'       => $code,
+                ':desc'       => $desc !== '' ? $desc : null,
+                ':reports_to' => $reportsTo,
+                ':act'        => $isAct,
+                ':cat'        => $now,
+                ':uat'        => $now,
             ]);
             $newDeptId = (int)$db->lastInsertId();
 
@@ -109,6 +111,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $isAct          = !empty($_POST['is_active']) ? 1 : 0;
             $inchargeId     = !empty($_POST['incharge_user_id']) ? (int)$_POST['incharge_user_id'] : 0;
             $prevInchargeId = !empty($_POST['previous_incharge_id']) ? (int)$_POST['previous_incharge_id'] : 0;
+            $reportsTo      = (($_POST['reports_to'] ?? 'incharge') === 'jdr') ? 'jdr' : 'incharge';
 
             if ($id <= 0 || $name === '') {
                 redirect('departments.php?error=' . urlencode('Valid Department Name is required.'));
@@ -133,16 +136,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->beginTransaction();
             $stmt = $db->prepare("
                 UPDATE departments
-                SET name = :name, code = :code, description = :desc, is_active = :act, updated_at = :uat
+                SET name = :name, code = :code, description = :desc, reports_to = :reports_to, is_active = :act, updated_at = :uat
                 WHERE id = :id
             ");
             $stmt->execute([
-                ':name' => $name,
-                ':code' => $code,
-                ':desc' => $desc !== '' ? $desc : null,
-                ':act'  => $isAct,
-                ':uat'  => $now,
-                ':id'   => $id,
+                ':name'       => $name,
+                ':code'       => $code,
+                ':desc'       => $desc !== '' ? $desc : null,
+                ':reports_to' => $reportsTo,
+                ':act'        => $isAct,
+                ':uat'        => $now,
+                ':id'         => $id,
             ]);
 
             // Keep cached department text on linked users synced
@@ -367,6 +371,7 @@ include __DIR__ . '/includes/header.php';
                 <thead>
                     <tr>
                         <th>Department Name</th>
+                        <th>Reports To</th>
                         <th>Incharge (HOD / JDR)</th>
                         <th>Users</th>
                         <th>Assigned Modules</th>
@@ -377,7 +382,7 @@ include __DIR__ . '/includes/header.php';
                 <tbody>
                     <?php if (empty($departments)): ?>
                         <tr>
-                            <td colspan="6" class="text-center py-5 text-muted">
+                            <td colspan="7" class="text-center py-5 text-muted">
                                 <i class="bi bi-buildings fs-1 d-block mb-2 opacity-50"></i>
                                 <div class="fw-semibold text-dark mb-1">No departments found</div>
                                 <p class="small mb-3">Click "Add Department" to create a department and assign its Incharge (HOD / JDR Incharge).</p>
@@ -392,12 +397,22 @@ include __DIR__ . '/includes/header.php';
                                 $did = (int)$d['id'];
                                 $inc = $deptInchargeMap[$did] ?? null;
                                 $incId = $inc ? (int)$inc['id'] : 0;
+                                $deptReportsTo = (strtolower(trim((string)($d['reports_to'] ?? 'incharge'))) === 'jdr') ? 'jdr' : 'incharge';
                             ?>
                             <tr>
                                 <td>
                                     <div class="fw-bold text-dark"><?= htmlspecialchars($d['name']) ?></div>
                                     <?php if (!empty($d['description'])): ?>
                                         <div class="text-muted fs-9 text-truncate mt-1" style="max-width: 280px;" title="<?= htmlspecialchars($d['description']) ?>"><?= htmlspecialchars($d['description']) ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <?php if ($deptReportsTo === 'jdr'): ?>
+                                        <span class="badge arms-badge-jdr fs-9"><i class="bi bi-arrow-right-circle me-1"></i>JDR Directly</span>
+                                        <div class="text-muted fs-9 mt-1">HOD / Incharge reg. only</div>
+                                    <?php else: ?>
+                                        <span class="badge bg-light text-secondary border fs-9"><i class="bi bi-diagram-3 me-1"></i>Incharge</span>
+                                        <div class="text-muted fs-9 mt-1">Nodal &amp; HOD reg.</div>
                                     <?php endif; ?>
                                 </td>
                                 <td>
@@ -424,6 +439,7 @@ include __DIR__ . '/includes/header.php';
                                                     data-id="<?= $did ?>"
                                                     data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
                                                     data-description="<?= htmlspecialchars($d['description'] ?? '', ENT_QUOTES) ?>"
+                                                    data-reports-to="<?= htmlspecialchars($deptReportsTo, ENT_QUOTES) ?>"
                                                     data-incharge="<?= $incId ?>"
                                                     data-active="<?= (int)$d['is_active'] ?>">
                                                 Assign
@@ -456,6 +472,7 @@ include __DIR__ . '/includes/header.php';
                                                 data-id="<?= $did ?>"
                                                 data-name="<?= htmlspecialchars($d['name'], ENT_QUOTES) ?>"
                                                 data-description="<?= htmlspecialchars($d['description'] ?? '', ENT_QUOTES) ?>"
+                                                data-reports-to="<?= htmlspecialchars($deptReportsTo, ENT_QUOTES) ?>"
                                                 data-incharge="<?= $incId ?>"
                                                 data-active="<?= (int)$d['is_active'] ?>">
                                             <i class="bi bi-pencil-square me-1"></i>Edit
@@ -512,6 +529,16 @@ include __DIR__ . '/includes/header.php';
                     <input type="text" class="form-control" name="name" id="add-dept-name" placeholder="e.g. JDR or Biotechnology &amp; Genetics" required>
                 </div>
                 <div class="mb-3">
+                    <label class="form-label fw-semibold" for="add-dept-reports-to">Reports To <span class="text-danger">*</span></label>
+                    <select class="form-select" name="reports_to" id="add-dept-reports-to" required>
+                        <option value="incharge" selected>Incharge (Nodal Officer submits to HOD / Incharge)</option>
+                        <option value="jdr">JDR Directly (Reports directly to JDR Incharge)</option>
+                    </select>
+                    <div class="form-text">
+                        Departments reporting to <strong>JDR Directly</strong> appear only under <strong>HOD / Incharge</strong> registration. Departments reporting to <strong>Incharge</strong> appear under both Nodal Officer and HOD / Incharge registration.
+                    </div>
+                </div>
+                <div class="mb-3">
                     <label class="form-label fw-semibold">Department Incharge (HOD / JDR Incharge)</label>
                     <select class="form-select" name="incharge_user_id" id="add-dept-incharge">
                         <?php render_incharge_options($jdrUsers, $hodUsers, $otherUsers); ?>
@@ -549,6 +576,16 @@ include __DIR__ . '/includes/header.php';
                 <div class="mb-3">
                     <label class="form-label fw-semibold">Department Name <span class="text-danger">*</span></label>
                     <input type="text" class="form-control" name="name" id="edit-dept-name" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold" for="edit-dept-reports-to">Reports To <span class="text-danger">*</span></label>
+                    <select class="form-select" name="reports_to" id="edit-dept-reports-to" required>
+                        <option value="incharge">Incharge (Nodal Officer submits to HOD / Incharge)</option>
+                        <option value="jdr">JDR Directly (Reports directly to JDR Incharge)</option>
+                    </select>
+                    <div class="form-text">
+                        Departments reporting to <strong>JDR Directly</strong> appear only under <strong>HOD / Incharge</strong> registration and submit directly to JDR Incharge.
+                    </div>
                 </div>
                 <div class="mb-3">
                     <div class="d-flex justify-content-between align-items-center mb-1">
@@ -615,6 +652,7 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('edit-dept-id').value = this.dataset.id;
             document.getElementById('edit-dept-name').value = this.dataset.name;
             document.getElementById('edit-dept-desc').value = this.dataset.description || '';
+            document.getElementById('edit-dept-reports-to').value = (this.dataset.reportsTo === 'jdr') ? 'jdr' : 'incharge';
             document.getElementById('edit-dept-active').checked = (this.dataset.active === '1');
             const incVal = this.dataset.incharge && this.dataset.incharge !== '0' ? this.dataset.incharge : '';
             document.getElementById('edit-dept-incharge').value = incVal;
