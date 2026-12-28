@@ -67,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ':id'  => $reqId,
         ]);
 
-        // If a submission row exists as returned/draft, ensure is_editable = 1
+        // If a submission row exists as returned/draft, ensure is_editable = 1 (also for dept officers if requester is HOD)
         $db->prepare("
             UPDATE form_submissions
             SET is_editable = 1
@@ -78,6 +78,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ':mid' => (int)$reqRow['module_id'],
             ':yid' => (int)$reqRow['annual_year_id'],
         ]);
+
+        if (!empty($reqRow['department_id'])) {
+            $stmtRole = $db->prepare("SELECT role FROM users WHERE id = :uid LIMIT 1");
+            $stmtRole->execute([':uid' => (int)$reqRow['user_id']]);
+            if ($stmtRole->fetchColumn() === ROLE_HOD) {
+                $db->prepare("
+                    UPDATE form_submissions
+                    SET is_editable = 1
+                    WHERE module_id = :mid AND annual_year_id = :yid
+                      AND status IN ('draft', 'returned_by_hod', 'returned_by_jdr', 'reopened')
+                      AND user_id IN (SELECT id FROM users WHERE department_id = :did)
+                ")->execute([
+                    ':mid' => (int)$reqRow['module_id'],
+                    ':yid' => (int)$reqRow['annual_year_id'],
+                    ':did' => (int)$reqRow['department_id'],
+                ]);
+            }
+        }
 
         $extraMsg = $extDate !== '' ? (' Extended deadline: ' . format_date($extDate) . '.') : '';
         redirect('director-requests.php?status=' . urlencode($statusFilter) . '&msg=' . urlencode('Request approved! The officer can now edit and submit the module.' . $extraMsg));

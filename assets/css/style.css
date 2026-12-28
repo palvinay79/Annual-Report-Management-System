@@ -676,6 +676,109 @@ h1, h2, h3, h4, h5, h6, .navbar-brand {
     box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.45) !important;
 }
 
+/* =====================================================================
+   Submission Deadline Card (Dashboard) & Compact Navbar Chip
+   ===================================================================== */
+.arms-deadline-card {
+    border-radius: var(--arms-radius);
+    background: var(--arms-surface);
+    border: 1px solid var(--arms-border);
+    box-shadow: var(--arms-shadow-sm);
+    padding: 1.15rem 1.4rem;
+    position: relative;
+    overflow: hidden;
+}
+
+.arms-deadline-card::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    background: var(--arms-primary);
+}
+
+.arms-deadline-card.is-open {
+    background: linear-gradient(90deg, #eff6ff 0%, #ffffff 42%);
+    border-color: #bfdbfe;
+}
+.arms-deadline-card.is-open::before {
+    background: linear-gradient(180deg, #2563eb 0%, #4f46e5 100%);
+}
+
+.arms-deadline-card.is-soon {
+    background: linear-gradient(90deg, #fffbeb 0%, #ffffff 42%);
+    border-color: #fde68a;
+}
+.arms-deadline-card.is-soon::before {
+    background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+}
+
+.arms-deadline-card.is-passed {
+    background: linear-gradient(90deg, #fef2f2 0%, #ffffff 42%);
+    border-color: #fecaca;
+}
+.arms-deadline-card.is-passed::before {
+    background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+}
+
+.arms-deadline-cal {
+    width: 68px;
+    min-width: 68px;
+    border-radius: 12px;
+    overflow: hidden;
+    text-align: center;
+    border: 1px solid var(--arms-border);
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+    flex-shrink: 0;
+}
+
+.arms-deadline-cal-month {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 0.22rem 0.25rem;
+    color: #ffffff;
+    background: #2563eb;
+}
+
+.arms-deadline-card.is-soon .arms-deadline-cal-month {
+    background: #d97706;
+}
+
+.arms-deadline-card.is-passed .arms-deadline-cal-month {
+    background: #dc2626;
+}
+
+.arms-deadline-cal-day {
+    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-size: 1.55rem;
+    font-weight: 800;
+    line-height: 1.1;
+    color: var(--arms-dark);
+    padding-top: 0.28rem;
+}
+
+.arms-deadline-cal-year {
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--arms-text-muted);
+    padding-bottom: 0.3rem;
+}
+
+.arms-deadline-nav-chip {
+    text-decoration: none;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.arms-deadline-nav-chip:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
 @media print {
     .no-print {
         display: none !important;

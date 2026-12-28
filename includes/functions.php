@@ -429,21 +429,79 @@ function get_late_submission_request(PDO $db, int $userId, int $moduleId, int $a
 }
 
 /**
- * Checks whether a user has an active Director approval to submit/edit a module past the deadline.
+ * Checks whether a department's HOD / Incharge holds an active approved late submission request for a module.
+ */
+function get_department_hod_approved_request(PDO $db, int $deptId, int $moduleId, int $annualYearId): ?array {
+    if ($deptId <= 0 || $moduleId <= 0 || $annualYearId <= 0) {
+        return null;
+    }
+    try {
+        $stmt = $db->prepare("
+            SELECT lsr.*, d.full_name AS director_name, u.full_name AS requester_name
+            FROM late_submission_requests lsr
+            JOIN users u ON u.id = lsr.user_id AND u.role = 'HOD'
+            LEFT JOIN users d ON d.id = lsr.director_id
+            WHERE lsr.department_id = :did
+              AND lsr.module_id = :mid
+              AND lsr.annual_year_id = :yid
+              AND lsr.status = 'approved'
+            ORDER BY lsr.id DESC
+            LIMIT 1
+        ");
+        $stmt->execute([':did' => $deptId, ':mid' => $moduleId, ':yid' => $annualYearId]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * Checks whether a user (or their department via HOD request) has an active Director approval to submit/edit a module past the deadline.
  */
 function has_active_director_approval(PDO $db, int $userId, int $moduleId, int $annualYearId): array {
+    $isReqActive = static function (array $req): array {
+        $ext = trim((string)($req['extended_until'] ?? ''));
+        if ($ext !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $ext)) {
+            $extCutoff = strtotime($ext . ' 23:59:59');
+            if ($extCutoff !== false && time() > $extCutoff) {
+                return ['approved' => false, 'extension_expired' => true];
+            }
+        }
+        return ['approved' => true, 'extension_expired' => false];
+    };
+
     $req = get_late_submission_request($db, $userId, $moduleId, $annualYearId);
-    if (!$req || ($req['status'] ?? '') !== 'approved') {
-        return ['approved' => false, 'request' => $req];
-    }
-    $ext = trim((string)($req['extended_until'] ?? ''));
-    if ($ext !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $ext)) {
-        $extCutoff = strtotime($ext . ' 23:59:59');
-        if ($extCutoff !== false && time() > $extCutoff) {
-            return ['approved' => false, 'request' => $req, 'extension_expired' => true];
+    if ($req && ($req['status'] ?? '') === 'approved') {
+        $chk = $isReqActive($req);
+        if ($chk['approved']) {
+            return ['approved' => true, 'request' => $req, 'extension_expired' => false];
         }
     }
-    return ['approved' => true, 'request' => $req, 'extension_expired' => false];
+
+    // Fallback: check if the user's department HOD obtained an active Director approval for this module
+    try {
+        $stmtD = $db->prepare("SELECT department_id FROM users WHERE id = :uid LIMIT 1");
+        $stmtD->execute([':uid' => $userId]);
+        $deptId = (int)($stmtD->fetchColumn() ?: 0);
+        if ($deptId > 0) {
+            $hodReq = get_department_hod_approved_request($db, $deptId, $moduleId, $annualYearId);
+            if ($hodReq) {
+                $chk = $isReqActive($hodReq);
+                if ($chk['approved']) {
+                    return ['approved' => true, 'request' => $hodReq, 'extension_expired' => false];
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        // Ignore fallback errors
+    }
+
+    if ($req && ($req['status'] ?? '') === 'approved') {
+        return ['approved' => false, 'request' => $req, 'extension_expired' => true];
+    }
+
+    return ['approved' => false, 'request' => $req, 'extension_expired' => false];
 }
 
 /**
