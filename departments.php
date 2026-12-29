@@ -13,7 +13,20 @@ $isAdmin = is_admin();
 $isDirector = is_director();
 $csrfToken = get_csrf_token();
 
-$search = trim($_GET['q'] ?? '');
+$search         = trim($_GET['q'] ?? '');
+$reportsToFilter = strtolower(trim($_GET['reports_to'] ?? ''));
+if (!in_array($reportsToFilter, ['jdr', 'incharge'], true)) {
+    $reportsToFilter = '';
+}
+$statusFilter   = strtolower(trim($_GET['status'] ?? ''));
+if (!in_array($statusFilter, ['active', 'inactive'], true)) {
+    $statusFilter = '';
+}
+$inchargeFilter = strtolower(trim($_GET['incharge'] ?? ''));
+if (!in_array($inchargeFilter, ['assigned', 'unassigned'], true)) {
+    $inchargeFilter = '';
+}
+$hasActiveFilters = ($search !== '' || $reportsToFilter !== '' || $statusFilter !== '' || $inchargeFilter !== '');
 
 // Handle POST Actions (CSRF-Protected, Admin Only)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -266,6 +279,26 @@ foreach ($assignableUsers as $au) {
     }
 }
 
+// Compute overall summary counts for quick-filter chips (works on SQLite & MySQL)
+$deptCountsRow = $db->query("
+    SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN LOWER(TRIM(COALESCE(d.reports_to, 'incharge'))) = 'jdr' THEN 1 ELSE 0 END) AS jdr_count,
+        SUM(CASE WHEN LOWER(TRIM(COALESCE(d.reports_to, 'incharge'))) != 'jdr' THEN 1 ELSE 0 END) AS incharge_count,
+        SUM(CASE WHEN d.is_active = 1 THEN 1 ELSE 0 END) AS active_count,
+        SUM(CASE WHEN d.is_active = 0 THEN 1 ELSE 0 END) AS inactive_count,
+        SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM users u WHERE u.department_id = d.id AND u.role IN ('JDR', 'HOD')) THEN 1 ELSE 0 END) AS unassigned_incharge_count
+    FROM departments d
+")->fetch();
+$deptCounts = [
+    'total'      => (int)($deptCountsRow['total'] ?? 0),
+    'jdr'        => (int)($deptCountsRow['jdr_count'] ?? 0),
+    'incharge'   => (int)($deptCountsRow['incharge_count'] ?? 0),
+    'active'     => (int)($deptCountsRow['active_count'] ?? 0),
+    'inactive'   => (int)($deptCountsRow['inactive_count'] ?? 0),
+    'unassigned' => (int)($deptCountsRow['unassigned_incharge_count'] ?? 0),
+];
+
 // Build filtered departments query
 $where = [];
 $params = [];
@@ -275,6 +308,21 @@ if ($search !== '') {
     $params[':q1'] = $like;
     $params[':q2'] = $like;
     $params[':q3'] = $like;
+}
+if ($reportsToFilter === 'jdr') {
+    $where[] = "LOWER(TRIM(COALESCE(d.reports_to, 'incharge'))) = 'jdr'";
+} elseif ($reportsToFilter === 'incharge') {
+    $where[] = "LOWER(TRIM(COALESCE(d.reports_to, 'incharge'))) != 'jdr'";
+}
+if ($statusFilter === 'active') {
+    $where[] = "d.is_active = 1";
+} elseif ($statusFilter === 'inactive') {
+    $where[] = "d.is_active = 0";
+}
+if ($inchargeFilter === 'assigned') {
+    $where[] = "EXISTS (SELECT 1 FROM users u WHERE u.department_id = d.id AND u.role IN ('JDR', 'HOD'))";
+} elseif ($inchargeFilter === 'unassigned') {
+    $where[] = "NOT EXISTS (SELECT 1 FROM users u WHERE u.department_id = d.id AND u.role IN ('JDR', 'HOD'))";
 }
 $whereSql = !empty($where) ? ('WHERE ' . implode(' AND ', $where)) : '';
 
@@ -288,6 +336,21 @@ $stmtDepts = $db->prepare("
 ");
 $stmtDepts->execute($params);
 $departments = $stmtDepts->fetchAll();
+
+// Helper to build filter URLs while keeping current parameters
+$buildDeptFilterUrl = static function (array $overrides) use ($search, $reportsToFilter, $statusFilter, $inchargeFilter): string {
+    $query = [
+        'q'          => $search,
+        'reports_to' => $reportsToFilter,
+        'status'     => $statusFilter,
+        'incharge'   => $inchargeFilter,
+    ];
+    foreach ($overrides as $k => $v) {
+        $query[$k] = $v;
+    }
+    $query = array_filter($query, static fn($val) => $val !== '');
+    return base_url('departments.php' . (!empty($query) ? '?' . http_build_query($query) : ''));
+};
 
 // Helper to render dropdown options for Department Incharge
 function render_incharge_options(array $jdrUsers, array $hodUsers, array $otherUsers): void {
@@ -360,20 +423,76 @@ include __DIR__ . '/includes/header.php';
     <?php endif; ?>
 
     <div class="card border-0 shadow-sm rounded-3">
-        <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <h6 class="fw-bold mb-0 text-dark">
-                <i class="bi bi-buildings-fill text-primary me-2"></i>All Departments (<?= count($departments) ?>)
-            </h6>
+        <div class="card-header bg-white py-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h6 class="fw-bold mb-0 text-dark">
+                    <i class="bi bi-buildings-fill text-primary me-2"></i>
+                    <?= $hasActiveFilters ? 'Filtered Departments' : 'All Departments' ?>
+                    (<?= count($departments) ?><?= $hasActiveFilters ? ' of ' . $deptCounts['total'] : '' ?>)
+                </h6>
 
-            <form action="<?= base_url('departments.php') ?>" method="GET" class="d-flex gap-2">
-                <div class="input-group input-group-sm" style="min-width: 240px;">
-                    <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
-                    <input type="text" class="form-control border-start-0" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Search department name...">
-                    <?php if ($search !== ''): ?>
-                        <a href="<?= base_url('departments.php') ?>" class="btn btn-outline-secondary" title="Clear"><i class="bi bi-x"></i></a>
+                <!-- Quick Filter Tabs -->
+                <div class="d-flex flex-wrap gap-1">
+                    <a href="<?= base_url('departments.php') ?>"
+                       class="btn btn-sm <?= !$hasActiveFilters ? 'btn-primary' : 'btn-outline-secondary' ?>">
+                        All <span class="badge <?= !$hasActiveFilters ? 'bg-white text-primary' : 'bg-light text-dark border' ?> ms-1"><?= $deptCounts['total'] ?></span>
+                    </a>
+                    <a href="<?= $buildDeptFilterUrl(['reports_to' => ($reportsToFilter === 'jdr' ? '' : 'jdr')]) ?>"
+                       class="btn btn-sm <?= $reportsToFilter === 'jdr' ? 'btn-warning text-dark fw-semibold' : 'btn-outline-secondary' ?>">
+                        <i class="bi bi-arrow-right-circle me-1"></i>Reports to JDR
+                        <span class="badge <?= $reportsToFilter === 'jdr' ? 'bg-dark text-white' : 'bg-light text-dark border' ?> ms-1"><?= $deptCounts['jdr'] ?></span>
+                    </a>
+                    <a href="<?= $buildDeptFilterUrl(['reports_to' => ($reportsToFilter === 'incharge' ? '' : 'incharge')]) ?>"
+                       class="btn btn-sm <?= $reportsToFilter === 'incharge' ? 'btn-primary' : 'btn-outline-secondary' ?>">
+                        <i class="bi bi-diagram-3 me-1"></i>Reports to Incharge
+                        <span class="badge <?= $reportsToFilter === 'incharge' ? 'bg-white text-primary' : 'bg-light text-dark border' ?> ms-1"><?= $deptCounts['incharge'] ?></span>
+                    </a>
+                    <a href="<?= $buildDeptFilterUrl(['incharge' => ($inchargeFilter === 'unassigned' ? '' : 'unassigned')]) ?>"
+                       class="btn btn-sm <?= $inchargeFilter === 'unassigned' ? 'btn-danger' : 'btn-outline-secondary' ?>">
+                        <i class="bi bi-person-exclamation me-1"></i>No Incharge
+                        <span class="badge <?= $inchargeFilter === 'unassigned' ? 'bg-white text-danger' : 'bg-light text-dark border' ?> ms-1"><?= $deptCounts['unassigned'] ?></span>
+                    </a>
+                </div>
+            </div>
+
+            <form action="<?= base_url('departments.php') ?>" method="GET" class="row g-2 align-items-center">
+                <div class="col-12 col-sm-6 col-lg-3">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text bg-light border-end-0"><i class="bi bi-search text-muted"></i></span>
+                        <input type="text" class="form-control border-start-0" name="q" value="<?= htmlspecialchars($search) ?>" placeholder="Search department name...">
+                    </div>
+                </div>
+                <div class="col-6 col-sm-3 col-lg-2">
+                    <select name="reports_to" class="form-select form-select-sm" aria-label="Filter by reporting line" onchange="this.form.submit()">
+                        <option value="">All Reporting Lines</option>
+                        <option value="jdr" <?= $reportsToFilter === 'jdr' ? 'selected' : '' ?>>JDR Directly</option>
+                        <option value="incharge" <?= $reportsToFilter === 'incharge' ? 'selected' : '' ?>>Incharge (HOD)</option>
+                    </select>
+                </div>
+                <div class="col-6 col-sm-3 col-lg-2">
+                    <select name="status" class="form-select form-select-sm" aria-label="Filter by status" onchange="this.form.submit()">
+                        <option value="">All Statuses</option>
+                        <option value="active" <?= $statusFilter === 'active' ? 'selected' : '' ?>>Active</option>
+                        <option value="inactive" <?= $statusFilter === 'inactive' ? 'selected' : '' ?>>Inactive</option>
+                    </select>
+                </div>
+                <div class="col-6 col-sm-4 col-lg-2">
+                    <select name="incharge" class="form-select form-select-sm" aria-label="Filter by incharge assignment" onchange="this.form.submit()">
+                        <option value="">All Incharge</option>
+                        <option value="assigned" <?= $inchargeFilter === 'assigned' ? 'selected' : '' ?>>Incharge Assigned</option>
+                        <option value="unassigned" <?= $inchargeFilter === 'unassigned' ? 'selected' : '' ?>>Not Assigned</option>
+                    </select>
+                </div>
+                <div class="col-6 col-sm-8 col-lg-3 d-flex justify-content-lg-end gap-2">
+                    <button type="submit" class="btn btn-sm btn-outline-primary">
+                        <i class="bi bi-funnel me-1"></i>Apply
+                    </button>
+                    <?php if ($hasActiveFilters): ?>
+                        <a href="<?= base_url('departments.php') ?>" class="btn btn-sm btn-outline-secondary" title="Clear all filters">
+                            <i class="bi bi-x-lg me-1"></i>Clear
+                        </a>
                     <?php endif; ?>
                 </div>
-                <button type="submit" class="btn btn-sm btn-outline-primary">Search</button>
             </form>
         </div>
 
@@ -397,12 +516,20 @@ include __DIR__ . '/includes/header.php';
                         <tr>
                             <td colspan="<?= $isAdmin ? 7 : 6 ?>" class="text-center py-5 text-muted">
                                 <i class="bi bi-buildings fs-1 d-block mb-2 opacity-50"></i>
-                                <div class="fw-semibold text-dark mb-1">No departments found</div>
-                                <?php if ($isAdmin): ?>
-                                    <p class="small mb-3">Click "Add Department" to create a department and assign its Incharge (HOD / JDR Incharge).</p>
-                                    <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addDepartmentModal">
-                                        <i class="bi bi-plus-circle me-1"></i> Add Department
-                                    </button>
+                                <?php if ($hasActiveFilters): ?>
+                                    <div class="fw-semibold text-dark mb-1">No departments match your selected filters</div>
+                                    <p class="small mb-3">Try clearing or adjusting the reporting line, status, incharge, or search filter.</p>
+                                    <a href="<?= base_url('departments.php') ?>" class="btn btn-outline-secondary btn-sm">
+                                        <i class="bi bi-x-lg me-1"></i>Clear Filters
+                                    </a>
+                                <?php else: ?>
+                                    <div class="fw-semibold text-dark mb-1">No departments found</div>
+                                    <?php if ($isAdmin): ?>
+                                        <p class="small mb-3">Click "Add Department" to create a department and assign its Incharge (HOD / JDR Incharge).</p>
+                                        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addDepartmentModal">
+                                            <i class="bi bi-plus-circle me-1"></i> Add Department
+                                        </button>
+                                    <?php endif; ?>
                                 <?php endif; ?>
                             </td>
                         </tr>
