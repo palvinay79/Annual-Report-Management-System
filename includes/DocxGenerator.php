@@ -635,8 +635,11 @@ class DocxGenerator {
 
         $totalW = 9386;
         $showSerial = !empty($cfg['show_serial']);
-        $serialW = $showSerial ? 720 : 0;
         $dataColCount = count($cols);
+        $serialW = $showSerial ? ($dataColCount >= 7 ? 560 : 720) : 0;
+        $cellFontSz = ($dataColCount >= 8) ? 15 : (($dataColCount >= 6) ? 17 : 19);
+        $hdrFontSz  = ($dataColCount >= 8) ? 15 : (($dataColCount >= 6) ? 17 : 19);
+        $cellPadLR  = ($dataColCount >= 7) ? 70 : 110;
         $remainingW = $totalW - $serialW;
         $baseColW = (int)floor($remainingW / max(1, $dataColCount));
         $colWidths = [];
@@ -646,7 +649,7 @@ class DocxGenerator {
         $usedW = $serialW;
         for ($i = 0; $i < $dataColCount; $i++) {
             $w = ($i === $dataColCount - 1) ? ($totalW - $usedW) : $baseColW;
-            $colWidths[] = max(600, $w);
+            $colWidths[] = max(450, $w);
             $usedW += $w;
         }
 
@@ -665,7 +668,7 @@ class DocxGenerator {
             . '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
             . '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
             . '</w:tblBorders>'
-            . '<w:tblCellMar><w:top w:w="85" w:type="dxa"/><w:left w:w="110" w:type="dxa"/><w:bottom w:w="85" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar>'
+            . '<w:tblCellMar><w:top w:w="75" w:type="dxa"/><w:left w:w="' . $cellPadLR . '" w:type="dxa"/><w:bottom w:w="75" w:type="dxa"/><w:right w:w="' . $cellPadLR . '" w:type="dxa"/></w:tblCellMar>'
             . '</w:tblPr>'
             . '<w:tblGrid>';
         foreach ($colWidths as $cw) {
@@ -679,13 +682,13 @@ class DocxGenerator {
         if ($showSerial) {
             $xml .= '<w:tc><w:tcPr><w:tcW w:w="' . $colWidths[$wIdx++] . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' . $headerFill . '"/></w:tcPr>'
                 . '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="15" w:after="15"/></w:pPr>'
-                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="FFFFFF"/><w:sz w:val="19"/></w:rPr>'
-                . '<w:t>S.No.</w:t></w:r></w:p></w:tc>';
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="FFFFFF"/><w:sz w:val="' . $hdrFontSz . '"/></w:rPr>'
+                . '<w:t>#</w:t></w:r></w:p></w:tc>';
         }
         foreach ($cols as $col) {
             $xml .= '<w:tc><w:tcPr><w:tcW w:w="' . $colWidths[$wIdx++] . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' . $headerFill . '"/></w:tcPr>'
                 . '<w:p><w:pPr><w:spacing w:before="15" w:after="15"/></w:pPr>'
-                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="FFFFFF"/><w:sz w:val="19"/></w:rPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="FFFFFF"/><w:sz w:val="' . $hdrFontSz . '"/></w:rPr>'
                 . '<w:t xml:space="preserve">' . $this->x($col['label']) . '</w:t></w:r></w:p></w:tc>';
         }
         $xml .= '</w:tr>';
@@ -698,13 +701,20 @@ class DocxGenerator {
             if ($showSerial) {
                 $xml .= '<w:tc><w:tcPr><w:tcW w:w="' . $colWidths[$wIdx++] . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' . $rowFill . '"/></w:tcPr>'
                     . '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="15" w:after="15"/></w:pPr>'
-                    . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="475569"/><w:sz w:val="19"/></w:rPr>'
+                    . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="475569"/><w:sz w:val="' . $cellFontSz . '"/></w:rPr>'
                     . '<w:t>' . ($rIdx + 1) . '</w:t></w:r></w:p></w:tc>';
             }
             foreach ($cols as $col) {
                 $cellVal = trim((string)($row[$col['key']] ?? ''));
+                $lines = preg_split('/\r\n|\r|\n/', $cellVal !== '' ? $cellVal : '—');
+                $cellParas = '';
+                foreach ($lines as $ln) {
+                    $cellParas .= '<w:p><w:pPr><w:spacing w:before="15" w:after="25"/></w:pPr>'
+                        . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="0F172A"/><w:sz w:val="' . $cellFontSz . '"/></w:rPr>'
+                        . '<w:t xml:space="preserve">' . $this->x($ln) . '</w:t></w:r></w:p>';
+                }
                 $xml .= '<w:tc><w:tcPr><w:tcW w:w="' . $colWidths[$wIdx++] . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' . $rowFill . '"/></w:tcPr>'
-                    . $this->plainTextToWordParagraphs($cellVal !== '' ? $cellVal : '—')
+                    . $cellParas
                     . '</w:tc>';
             }
             $xml .= '</w:tr>';

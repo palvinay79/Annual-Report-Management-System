@@ -958,13 +958,14 @@ document.addEventListener('DOMContentLoaded', function () {
                                 '<input type="checkbox" class="form-check-input mt-0 js-col-req"' + (col.required ? ' checked' : '') + '>Req' +
                             '</label>' +
                         '</div>' +
-                        '<div class="col-2 d-flex justify-content-end gap-1">' +
+                        '<div class="col-2 d-flex justify-content-end gap-0">' +
                             '<button type="button" class="btn btn-sm btn-outline-secondary border-0 p-1 js-col-up" title="Move up"' + (idx === 0 ? ' disabled' : '') + '><i class="bi bi-arrow-up"></i></button>' +
+                            '<button type="button" class="btn btn-sm btn-outline-secondary border-0 p-1 js-col-down" title="Move down"' + (idx === cols.length - 1 ? ' disabled' : '') + '><i class="bi bi-arrow-down"></i></button>' +
                             '<button type="button" class="btn btn-sm btn-outline-danger border-0 p-1 js-col-del" title="Remove column"' + (cols.length <= 1 ? ' disabled' : '') + '><i class="bi bi-trash"></i></button>' +
                         '</div>' +
                     '</div>' +
                     '<div class="mt-1 js-col-opts-wrap' + (col.type === 'select' ? '' : ' d-none') + '">' +
-                        '<input type="text" class="form-control form-control-sm js-col-opts" placeholder="Dropdown options (comma-separated, e.g. Professor, Assoc. Prof.)" value="' + escHtml(col.optionsText || '') + '">' +
+                        '<input type="text" class="form-control form-control-sm js-col-opts" placeholder="Dropdown options (comma-separated, e.g. Option A, Option B)" value="' + escHtml(col.optionsText || '') + '">' +
                     '</div>';
 
                 row.querySelector('.js-col-label').addEventListener('input', function () {
@@ -988,6 +989,12 @@ document.addEventListener('DOMContentLoaded', function () {
                 row.querySelector('.js-col-up').addEventListener('click', function () {
                     if (idx === 0) return;
                     const tmp = cols[idx - 1]; cols[idx - 1] = cols[idx]; cols[idx] = tmp;
+                    renderRows();
+                    syncOutputs();
+                });
+                row.querySelector('.js-col-down').addEventListener('click', function () {
+                    if (idx >= cols.length - 1) return;
+                    const tmp = cols[idx + 1]; cols[idx + 1] = cols[idx]; cols[idx] = tmp;
                     renderRows();
                     syncOutputs();
                 });
@@ -1034,8 +1041,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (showSerialEl) showSerialEl.checked = parsed.show_serial !== false;
             } else {
                 cols = [
-                    { key: 'name', label: 'Name', type: 'text', optionsText: '', required: true, lockedKey: false },
-                    { key: 'designation', label: 'Designation', type: 'text', optionsText: '', required: true, lockedKey: false }
+                    { key: '', label: '', type: 'text', optionsText: '', required: false, lockedKey: false },
+                    { key: '', label: '', type: 'text', optionsText: '', required: false, lockedKey: false }
                 ];
                 if (defRowsEl) defRowsEl.value = 3;
                 if (allowAddEl) allowAddEl.checked = true;

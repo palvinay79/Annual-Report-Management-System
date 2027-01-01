@@ -846,11 +846,11 @@ include __DIR__ . '/includes/header.php';
                                         <?php else: ?>
                                             <div class="arms-data-table-wrap">
                                                 <div class="table-responsive">
-                                                    <table class="table table-bordered table-sm arms-data-table align-middle">
+                                                    <table class="table table-bordered table-sm arms-data-table arms-data-table-input align-middle">
                                                         <thead>
                                                             <tr>
                                                                 <?php if ($showSerial): ?>
-                                                                    <th style="width: 52px;" class="text-center">#</th>
+                                                                    <th class="text-center col-serial">#</th>
                                                                 <?php endif; ?>
                                                                 <?php foreach ($tblCols as $col): ?>
                                                                     <th>
@@ -859,7 +859,7 @@ include __DIR__ . '/includes/header.php';
                                                                     </th>
                                                                 <?php endforeach; ?>
                                                                 <?php if ($allowAddRows): ?>
-                                                                    <th style="width: 48px;" class="text-center" aria-label="Actions"></th>
+                                                                    <th class="text-center col-action" aria-label="Actions"></th>
                                                                 <?php endif; ?>
                                                             </tr>
                                                         </thead>
@@ -867,13 +867,13 @@ include __DIR__ . '/includes/header.php';
                                                             <?php foreach ($tblRows as $rIdx => $rowMap): ?>
                                                                 <tr class="js-data-table-row">
                                                                     <?php if ($showSerial): ?>
-                                                                        <td class="text-center text-muted fw-semibold small js-row-serial"><?= $rIdx + 1 ?></td>
+                                                                        <td class="text-center text-muted fw-semibold small js-row-serial col-serial"><?= $rIdx + 1 ?></td>
                                                                     <?php endif; ?>
                                                                     <?php foreach ($tblCols as $col): ?>
                                                                         <td><?= $renderTableCellInput($fid, (string)$rIdx, $col, (string)($rowMap[$col['key']] ?? ''), false) ?></td>
                                                                     <?php endforeach; ?>
                                                                     <?php if ($allowAddRows): ?>
-                                                                        <td class="text-center">
+                                                                        <td class="text-center col-action">
                                                                             <button type="button" class="btn btn-sm btn-outline-danger border-0 py-1 px-2 js-remove-table-row" title="Remove row">
                                                                                 <i class="bi bi-trash"></i>
                                                                             </button>
@@ -894,12 +894,12 @@ include __DIR__ . '/includes/header.php';
                                                     <template class="js-data-table-row-template">
                                                         <tr class="js-data-table-row">
                                                             <?php if ($showSerial): ?>
-                                                                <td class="text-center text-muted fw-semibold small js-row-serial">1</td>
+                                                                <td class="text-center text-muted fw-semibold small js-row-serial col-serial">1</td>
                                                             <?php endif; ?>
                                                             <?php foreach ($tblCols as $col): ?>
                                                                 <td><?= $renderTableCellInput($fid, '__IDX__', $col, '', false) ?></td>
                                                             <?php endforeach; ?>
-                                                            <td class="text-center">
+                                                            <td class="text-center col-action">
                                                                 <button type="button" class="btn btn-sm btn-outline-danger border-0 py-1 px-2 js-remove-table-row" title="Remove row">
                                                                     <i class="bi bi-trash"></i>
                                                                 </button>
