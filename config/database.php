@@ -911,8 +911,9 @@ function ensureWorkflowAndCalendarSchema(PDO $pdo, string $driver): void {
             $hasFfTbl = $pdo->query("SHOW TABLES LIKE 'form_fields'")->rowCount() > 0;
             if ($hasFfTbl) {
                 $colDef = $pdo->query("SHOW COLUMNS FROM form_fields LIKE 'field_type'")->fetch();
-                if ($colDef && stripos((string)($colDef['Type'] ?? ''), "'image'") === false) {
-                    $pdo->exec("ALTER TABLE form_fields MODIFY COLUMN field_type ENUM('text','textarea','number','email','date','select','radio','checkbox','file','image','yes_no','richtext','heading','instructions') NOT NULL");
+                $colTypeStr = (string)($colDef['Type'] ?? '');
+                if ($colDef && (stripos($colTypeStr, "'image'") === false || stripos($colTypeStr, "'table'") === false)) {
+                    $pdo->exec("ALTER TABLE form_fields MODIFY COLUMN field_type ENUM('text','textarea','number','email','date','select','radio','checkbox','file','image','yes_no','richtext','table','heading','instructions') NOT NULL");
                 }
             }
         } else {

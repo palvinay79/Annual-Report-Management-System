@@ -694,6 +694,8 @@ include __DIR__ . '/includes/header.php';
                                             <?php else: ?>
                                                 <span class="text-muted fst-italic">None selected</span>
                                             <?php endif; ?>
+                                        <?php elseif ($ftype === 'table'): ?>
+                                            <?= render_table_submission_html($f, $val) ?>
                                         <?php else: ?>
                                             <div class="text-dark fw-medium bg-white p-2 px-3 rounded border">
                                                 <?= trim((string)$val) !== '' ? nl2br(htmlspecialchars((string)$val)) : '<span class="text-muted fst-italic">—</span>' ?>
@@ -782,6 +784,134 @@ include __DIR__ . '/includes/header.php';
                                                 &bull; <?= htmlspecialchars($f['help_text']) ?>
                                             <?php endif; ?>
                                         </div>
+                                    </div>
+
+                                <?php elseif ($ftype === 'table'): ?>
+                                    <?php
+                                        $tblCfg = parse_table_config($f['options'] ?? '');
+                                        $tblCols = $tblCfg['columns'];
+                                        $tblRows = parse_table_rows_value($val, $tblCols);
+                                        $starterCount = max(1, (int)($tblCfg['default_rows'] ?? 3));
+                                        while (count($tblRows) < $starterCount) {
+                                            $emptyRow = [];
+                                            foreach ($tblCols as $c) {
+                                                $emptyRow[$c['key']] = '';
+                                            }
+                                            $tblRows[] = $emptyRow;
+                                        }
+                                        $showSerial = !empty($tblCfg['show_serial']);
+                                        $allowAddRows = !empty($tblCfg['allow_add_rows']);
+                                        $renderTableCellInput = static function (int $fid, string $rowIdx, array $col, string $cellVal, bool $disabled): string {
+                                            $ck = $col['key'];
+                                            $nameAttr = 'data[' . $fid . '][' . $rowIdx . '][' . $ck . ']';
+                                            $disAttr = $disabled ? ' disabled' : '';
+                                            $reqAttr = !empty($col['required']) ? ' data-col-required="1" data-col-label="' . htmlspecialchars($col['label'], ENT_QUOTES) . '"' : '';
+                                            $ctype = $col['type'];
+                                            $ph = htmlspecialchars($col['label'], ENT_QUOTES);
+                                            if ($ctype === 'textarea') {
+                                                return '<textarea class="form-control form-control-sm" rows="2" name="' . htmlspecialchars($nameAttr) . '" placeholder="' . $ph . '"' . $reqAttr . $disAttr . '>' . htmlspecialchars($cellVal) . '</textarea>';
+                                            }
+                                            if ($ctype === 'select') {
+                                                $s = '<select class="form-select form-select-sm" name="' . htmlspecialchars($nameAttr) . '"' . $reqAttr . $disAttr . '>';
+                                                $s .= '<option value="">-- Select --</option>';
+                                                foreach ($col['options'] as $opt) {
+                                                    $sel = ($cellVal === $opt) ? ' selected' : '';
+                                                    $s .= '<option value="' . htmlspecialchars($opt, ENT_QUOTES) . '"' . $sel . '>' . htmlspecialchars($opt) . '</option>';
+                                                }
+                                                $s .= '</select>';
+                                                return $s;
+                                            }
+                                            $inputType = in_array($ctype, ['number', 'date', 'email'], true) ? $ctype : 'text';
+                                            $stepAttr = ($inputType === 'number') ? ' step="any"' : '';
+                                            return '<input type="' . $inputType . '"' . $stepAttr . ' class="form-control form-control-sm" name="' . htmlspecialchars($nameAttr) . '" value="' . htmlspecialchars($cellVal, ENT_QUOTES) . '" placeholder="' . $ph . '"' . $reqAttr . $disAttr . '>';
+                                        };
+                                    ?>
+                                    <div class="mb-4 js-data-table-field <?= $isRequired ? 'data-table-required' : '' ?>"
+                                         data-field-id="<?= $fid ?>"
+                                         data-field-label="<?= htmlspecialchars($f['field_label'], ENT_QUOTES) ?>"
+                                         data-next-index="<?= count($tblRows) ?>"
+                                         data-show-serial="<?= $showSerial ? '1' : '0' ?>">
+                                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                            <label class="form-label fw-semibold text-dark mb-0">
+                                                <?= htmlspecialchars($f['field_label']) ?>
+                                                <?php if ($isRequired): ?><span class="text-danger">*</span><?php endif; ?>
+                                            </label>
+                                            <span class="badge bg-light text-secondary border fs-9">
+                                                <i class="bi bi-table me-1"></i><?= count($tblCols) ?> Column<?= count($tblCols) === 1 ? '' : 's' ?>
+                                            </span>
+                                        </div>
+
+                                        <?php if (empty($tblCols)): ?>
+                                            <div class="alert alert-warning small mb-0">No columns have been configured for this table yet.</div>
+                                        <?php else: ?>
+                                            <div class="arms-data-table-wrap">
+                                                <div class="table-responsive">
+                                                    <table class="table table-bordered table-sm arms-data-table align-middle">
+                                                        <thead>
+                                                            <tr>
+                                                                <?php if ($showSerial): ?>
+                                                                    <th style="width: 52px;" class="text-center">#</th>
+                                                                <?php endif; ?>
+                                                                <?php foreach ($tblCols as $col): ?>
+                                                                    <th>
+                                                                        <?= htmlspecialchars($col['label']) ?>
+                                                                        <?php if (!empty($col['required'])): ?><span class="text-danger ms-1">*</span><?php endif; ?>
+                                                                    </th>
+                                                                <?php endforeach; ?>
+                                                                <?php if ($allowAddRows): ?>
+                                                                    <th style="width: 48px;" class="text-center" aria-label="Actions"></th>
+                                                                <?php endif; ?>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody class="js-data-table-body">
+                                                            <?php foreach ($tblRows as $rIdx => $rowMap): ?>
+                                                                <tr class="js-data-table-row">
+                                                                    <?php if ($showSerial): ?>
+                                                                        <td class="text-center text-muted fw-semibold small js-row-serial"><?= $rIdx + 1 ?></td>
+                                                                    <?php endif; ?>
+                                                                    <?php foreach ($tblCols as $col): ?>
+                                                                        <td><?= $renderTableCellInput($fid, (string)$rIdx, $col, (string)($rowMap[$col['key']] ?? ''), false) ?></td>
+                                                                    <?php endforeach; ?>
+                                                                    <?php if ($allowAddRows): ?>
+                                                                        <td class="text-center">
+                                                                            <button type="button" class="btn btn-sm btn-outline-danger border-0 py-1 px-2 js-remove-table-row" title="Remove row">
+                                                                                <i class="bi bi-trash"></i>
+                                                                            </button>
+                                                                        </td>
+                                                                    <?php endif; ?>
+                                                                </tr>
+                                                            <?php endforeach; ?>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                                <?php if ($allowAddRows): ?>
+                                                    <div class="bg-light px-3 py-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                        <button type="button" class="btn btn-sm btn-outline-primary fw-semibold js-add-table-row">
+                                                            <i class="bi bi-plus-circle me-1"></i>Add Row
+                                                        </button>
+                                                        <small class="text-muted fs-9">Empty rows are ignored automatically when saving or submitting.</small>
+                                                    </div>
+                                                    <template class="js-data-table-row-template">
+                                                        <tr class="js-data-table-row">
+                                                            <?php if ($showSerial): ?>
+                                                                <td class="text-center text-muted fw-semibold small js-row-serial">1</td>
+                                                            <?php endif; ?>
+                                                            <?php foreach ($tblCols as $col): ?>
+                                                                <td><?= $renderTableCellInput($fid, '__IDX__', $col, '', false) ?></td>
+                                                            <?php endforeach; ?>
+                                                            <td class="text-center">
+                                                                <button type="button" class="btn btn-sm btn-outline-danger border-0 py-1 px-2 js-remove-table-row" title="Remove row">
+                                                                    <i class="bi bi-trash"></i>
+                                                                </button>
+                                                            </td>
+                                                        </tr>
+                                                    </template>
+                                                <?php endif; ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php if (!empty($f['help_text'])): ?>
+                                            <div class="form-text text-muted mt-1"><?= htmlspecialchars($f['help_text']) ?></div>
+                                        <?php endif; ?>
                                     </div>
 
                                 <?php elseif ($ftype === 'textarea'): ?>
@@ -1070,6 +1200,41 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             }
 
+            // Validate Data Table fields (required table + required columns on non-empty rows)
+            const tableFields = form.querySelectorAll('.js-data-table-field');
+            for (const tf of tableFields) {
+                const fieldLabel = tf.dataset.fieldLabel || 'Table';
+                const isTableReq = tf.classList.contains('data-table-required');
+                const rows = Array.from(tf.querySelectorAll('tbody.js-data-table-body tr.js-data-table-row'));
+                let filledRowCount = 0;
+                tf.querySelectorAll('.is-invalid').forEach(el => el.classList.remove('is-invalid'));
+
+                for (let r = 0; r < rows.length; r++) {
+                    const inputs = Array.from(rows[r].querySelectorAll('input, textarea, select'));
+                    const hasAny = inputs.some(el => (el.value || '').trim() !== '');
+                    if (!hasAny) continue;
+                    filledRowCount++;
+                    for (const inp of inputs) {
+                        if (inp.dataset.colRequired === '1' && (inp.value || '').trim() === '') {
+                            e.preventDefault();
+                            inp.classList.add('is-invalid');
+                            inp.focus();
+                            inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            if (window.showToast) window.showToast(fieldLabel + ' — Row ' + filledRowCount + ': ' + (inp.dataset.colLabel || 'Column') + ' is required.', 'danger');
+                            return;
+                        }
+                    }
+                }
+                if (isTableReq && filledRowCount === 0) {
+                    e.preventDefault();
+                    const firstInp = tf.querySelector('tbody.js-data-table-body input, tbody.js-data-table-body textarea, tbody.js-data-table-body select');
+                    if (firstInp) firstInp.focus();
+                    tf.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    if (window.showToast) window.showToast(fieldLabel + ' requires at least one completed row.', 'danger');
+                    return;
+                }
+            }
+
             if (form.checkValidity() && !confirm(<?= $isJdrDeptUser ? "'Submit this report directly to the JDR Incharge for approval? Editing will be locked while under review.'" : "'Submit this report to your HOD / Incharge for review? Editing will be locked while it is under review.'" ?>)) {
                 e.preventDefault();
             }
@@ -1096,6 +1261,52 @@ document.addEventListener('DOMContentLoaded', function () {
                 wrapEl.classList.add('d-none');
             }
         });
+    });
+
+    // Interactive Data Table rows (Add / Remove / Renumber)
+    document.querySelectorAll('.js-data-table-field').forEach(function (wrap) {
+        const tbody = wrap.querySelector('.js-data-table-body');
+        const addBtn = wrap.querySelector('.js-add-table-row');
+        const tpl = wrap.querySelector('template.js-data-table-row-template');
+        if (!tbody) return;
+
+        function renumberRows() {
+            const rows = Array.from(tbody.querySelectorAll('tr.js-data-table-row'));
+            rows.forEach(function (tr, i) {
+                const sn = tr.querySelector('.js-row-serial');
+                if (sn) sn.textContent = String(i + 1);
+                const remBtn = tr.querySelector('.js-remove-table-row');
+                if (remBtn) remBtn.disabled = rows.length <= 1;
+            });
+        }
+
+        if (addBtn && tpl) {
+            addBtn.addEventListener('click', function () {
+                const nextIdx = Number(wrap.dataset.nextIndex || '0');
+                wrap.dataset.nextIndex = String(nextIdx + 1);
+                const html = tpl.innerHTML.replace(/__IDX__/g, String(nextIdx));
+                const temp = document.createElement('tbody');
+                temp.innerHTML = html.trim();
+                const newRow = temp.querySelector('tr');
+                if (newRow) {
+                    tbody.appendChild(newRow);
+                    renumberRows();
+                    const firstInput = newRow.querySelector('input, textarea, select');
+                    if (firstInput) firstInput.focus();
+                }
+            });
+        }
+
+        tbody.addEventListener('click', function (ev) {
+            const remBtn = ev.target.closest('.js-remove-table-row');
+            if (!remBtn) return;
+            const rows = tbody.querySelectorAll('tr.js-data-table-row');
+            if (rows.length <= 1) return;
+            remBtn.closest('tr')?.remove();
+            renumberRows();
+        });
+
+        renumberRows();
     });
 });
 </script>

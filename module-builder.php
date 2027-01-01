@@ -109,8 +109,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect("module-builder.php?module_id={$moduleId}&error=" . urlencode('Please provide at least one option for ' . $meta['label'] . '.'));
         }
 
+        $optionsClean = null;
+        if ($fieldType === 'table') {
+            $tblNorm = normalize_table_config_from_post($_POST);
+            if (!$tblNorm['ok']) {
+                redirect("module-builder.php?module_id={$moduleId}&error=" . urlencode($tblNorm['error']));
+            }
+            $optionsClean = $tblNorm['json'];
+            $placeholder = '';
+            $defaultVal = '';
+        } elseif ($meta['has_options']) {
+            $optionsClean = normalize_options_storage($optionsRaw);
+        }
+
         $fieldName = generate_unique_field_name($db, $formId, $fieldLabel, $fieldNameIn);
-        $optionsClean = $meta['has_options'] ? normalize_options_storage($optionsRaw) : null;
 
         $stmtMax = $db->prepare("SELECT COALESCE(MAX(field_order), 0) + 1 FROM form_fields WHERE form_id = :fid");
         $stmtMax->execute([':fid' => $formId]);
@@ -173,8 +185,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect("module-builder.php?module_id={$moduleId}&error=" . urlencode('Please provide at least one option for ' . $meta['label'] . '.'));
         }
 
+        $optionsClean = null;
+        if ($fieldType === 'table') {
+            $tblNorm = normalize_table_config_from_post($_POST);
+            if (!$tblNorm['ok']) {
+                redirect("module-builder.php?module_id={$moduleId}&error=" . urlencode($tblNorm['error']));
+            }
+            $optionsClean = $tblNorm['json'];
+            $placeholder = '';
+            $defaultVal = '';
+        } elseif ($meta['has_options']) {
+            $optionsClean = normalize_options_storage($optionsRaw);
+        }
+
         $fieldName = generate_unique_field_name($db, $formId, $fieldLabel, $fieldNameIn, $fieldId);
-        $optionsClean = $meta['has_options'] ? normalize_options_storage($optionsRaw) : null;
 
         $stmtUp = $db->prepare("
             UPDATE form_fields
@@ -369,7 +393,9 @@ include __DIR__ . '/includes/header.php';
                                 <?php
                                     $ftype = $f['field_type'];
                                     $cfg = $catalog[$ftype] ?? ['badge' => 'bg-secondary text-white', 'label' => ucfirst($ftype), 'icon' => 'bi-box', 'has_options' => false, 'is_input' => true];
-                                    $optsArr = parse_field_options($f['options'] ?? '');
+                                    $isTableField = ($ftype === 'table');
+                                    $tblCfgCard = $isTableField ? parse_table_config($f['options'] ?? '') : null;
+                                    $optsArr = $isTableField ? [] : parse_field_options($f['options'] ?? '');
                                     $isActiveField = ((int)$f['is_active'] === 1);
                                 ?>
                                 <div class="builder-field-card type-<?= htmlspecialchars($ftype) ?> <?= $isActiveField ? '' : 'opacity-50 bg-light' ?>" data-field-id="<?= (int)$f['id'] ?>">
@@ -412,7 +438,26 @@ include __DIR__ . '/includes/header.php';
                                                     <?php endif; ?>
                                                 </div>
 
-                                                <?php if (!empty($optsArr)): ?>
+                                                <?php if ($isTableField && $tblCfgCard): ?>
+                                                    <div class="mt-2 p-2 bg-light border rounded">
+                                                        <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                                            <span class="text-muted fs-9 fw-semibold me-1"><i class="bi bi-table me-1"></i>Columns:</span>
+                                                            <?php if (!empty($tblCfgCard['show_serial'])): ?>
+                                                                <span class="badge bg-secondary-subtle text-secondary border fs-9">#</span>
+                                                            <?php endif; ?>
+                                                            <?php foreach ($tblCfgCard['columns'] as $tc): ?>
+                                                                <span class="badge bg-white text-dark border fs-9">
+                                                                    <?= htmlspecialchars($tc['label']) ?><?= !empty($tc['required']) ? '<span class="text-danger">*</span>' : '' ?>
+                                                                    <span class="text-muted fw-normal">(<?= htmlspecialchars($tc['type']) ?>)</span>
+                                                                </span>
+                                                            <?php endforeach; ?>
+                                                        </div>
+                                                        <div class="text-muted fs-9">
+                                                            <?= (int)$tblCfgCard['default_rows'] ?> starter row<?= (int)$tblCfgCard['default_rows'] === 1 ? '' : 's' ?>
+                                                            &bull; <?= !empty($tblCfgCard['allow_add_rows']) ? 'Users can add/remove rows' : 'Fixed row count' ?>
+                                                        </div>
+                                                    </div>
+                                                <?php elseif (!empty($optsArr)): ?>
                                                     <div class="mt-2 d-flex flex-wrap gap-1">
                                                         <?php foreach ($optsArr as $opt): ?>
                                                             <span class="badge bg-white text-dark border fs-9"><?= htmlspecialchars($opt) ?></span>
@@ -510,6 +555,37 @@ include __DIR__ . '/includes/header.php';
                             <div class="form-text fs-9">Used for Dropdown / Select, Radio Buttons, and Checkboxes.</div>
                         </div>
 
+                        <div class="mb-3 d-none" id="add-table-config-group">
+                            <input type="hidden" name="table_config_json" id="add-table-config-json" value="">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="form-label fw-semibold mb-0"><i class="bi bi-table text-primary me-1"></i>Table Columns <span class="text-danger">*</span></label>
+                                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-semibold" id="add-btn-add-col">
+                                    <i class="bi bi-plus-lg me-1"></i>Add Column
+                                </button>
+                            </div>
+                            <div id="add-table-cols-list" class="d-flex flex-column gap-2 mb-2"></div>
+                            <div class="row g-2 mb-2">
+                                <div class="col-4">
+                                    <label class="form-label fs-9 fw-semibold text-muted mb-1" for="add-table-default-rows">Starter Rows</label>
+                                    <input type="number" class="form-control form-control-sm" id="add-table-default-rows" min="1" max="20" value="3">
+                                </div>
+                                <div class="col-8 d-flex flex-column justify-content-end gap-1">
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" id="add-table-allow-add" checked>
+                                        <label class="form-check-label fs-9 fw-semibold" for="add-table-allow-add">Allow users to add/remove rows</label>
+                                    </div>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" id="add-table-show-serial" checked>
+                                        <label class="form-check-label fs-9 fw-semibold" for="add-table-show-serial">Show serial (#) column</label>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="p-2 bg-white border rounded">
+                                <div class="fs-9 text-muted fw-semibold mb-1">Nodal Officer Header Preview:</div>
+                                <div id="add-table-preview" class="table-responsive"></div>
+                            </div>
+                        </div>
+
                         <div class="mb-3" id="add-default-group">
                             <label class="form-label fw-semibold">Default Value</label>
                             <input type="text" class="form-control" name="default_value" id="add-field-default" placeholder="Optional pre-filled value">
@@ -587,6 +663,36 @@ include __DIR__ . '/includes/header.php';
                         <label class="form-label fw-semibold">Field Options <span class="text-danger">*</span></label>
                         <textarea class="form-control font-monospace small" name="options" id="edit-field-options" rows="4"></textarea>
                         <div class="form-text fs-9">One option per line (or comma-separated).</div>
+                    </div>
+                    <div class="col-12 d-none" id="edit-table-config-group">
+                        <input type="hidden" name="table_config_json" id="edit-table-config-json" value="">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <label class="form-label fw-semibold mb-0"><i class="bi bi-table text-primary me-1"></i>Table Columns <span class="text-danger">*</span></label>
+                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-semibold" id="edit-btn-add-col">
+                                <i class="bi bi-plus-lg me-1"></i>Add Column
+                            </button>
+                        </div>
+                        <div id="edit-table-cols-list" class="d-flex flex-column gap-2 mb-2"></div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-md-3">
+                                <label class="form-label fs-9 fw-semibold text-muted mb-1" for="edit-table-default-rows">Starter Rows</label>
+                                <input type="number" class="form-control form-control-sm" id="edit-table-default-rows" min="1" max="20" value="3">
+                            </div>
+                            <div class="col-md-9 d-flex flex-wrap align-items-end gap-3 pb-1">
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" id="edit-table-allow-add" checked>
+                                    <label class="form-check-label small fw-semibold" for="edit-table-allow-add">Allow users to add/remove rows</label>
+                                </div>
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" id="edit-table-show-serial" checked>
+                                    <label class="form-check-label small fw-semibold" for="edit-table-show-serial">Show serial (#) column</label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="p-2 bg-light border rounded">
+                            <div class="fs-9 text-muted fw-semibold mb-1">Nodal Officer Header Preview:</div>
+                            <div id="edit-table-preview" class="table-responsive"></div>
+                        </div>
                     </div>
                     <div class="col-12" id="edit-default-group">
                         <label class="form-label fw-semibold">Default Value</label>
@@ -692,6 +798,36 @@ include __DIR__ . '/includes/header.php';
                                         <?php elseif ($pType === 'image'): ?>
                                             <input type="file" accept="image/*" class="form-control" disabled>
                                             <small class="text-muted"><i class="bi bi-image me-1"></i>Accepts JPG, PNG, GIF, WEBP with inline preview</small>
+                                        <?php elseif ($pType === 'table'): ?>
+                                            <?php $ptCfg = parse_table_config($pf['options'] ?? ''); ?>
+                                            <div class="arms-data-table-wrap">
+                                                <div class="table-responsive">
+                                                    <table class="table table-bordered table-sm arms-data-table align-middle">
+                                                        <thead>
+                                                            <tr>
+                                                                <?php if (!empty($ptCfg['show_serial'])): ?>
+                                                                    <th style="width: 48px;" class="text-center">#</th>
+                                                                <?php endif; ?>
+                                                                <?php foreach ($ptCfg['columns'] as $tc): ?>
+                                                                    <th><?= htmlspecialchars($tc['label']) ?><?= !empty($tc['required']) ? '<span class="text-danger ms-1">*</span>' : '' ?></th>
+                                                                <?php endforeach; ?>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            <?php for ($pr = 1; $pr <= max(1, (int)$ptCfg['default_rows']); $pr++): ?>
+                                                                <tr>
+                                                                    <?php if (!empty($ptCfg['show_serial'])): ?>
+                                                                        <td class="text-center text-muted small"><?= $pr ?></td>
+                                                                    <?php endif; ?>
+                                                                    <?php foreach ($ptCfg['columns'] as $tc): ?>
+                                                                        <td><input type="text" class="form-control form-control-sm" placeholder="<?= htmlspecialchars($tc['label']) ?>" disabled></td>
+                                                                    <?php endforeach; ?>
+                                                                </tr>
+                                                            <?php endfor; ?>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
                                         <?php else: ?>
                                             <input type="<?= htmlspecialchars($pType) ?>" class="form-control" value="<?= htmlspecialchars($pDef) ?>" placeholder="<?= htmlspecialchars($pf['placeholder'] ?? '') ?>" disabled>
                                         <?php endif; ?>
@@ -725,13 +861,221 @@ document.addEventListener('DOMContentLoaded', function () {
     const csrfToken = <?= json_encode($csrfToken) ?>;
     const apiBuilderUrl = <?= json_encode(base_url('api/form-builder.php')) ?>;
 
+    const tableColTypes = <?= json_encode(get_table_column_types()) ?>;
+
+    function escHtml(str) {
+        return String(str || '').replace(/[&<>"']/g, function (m) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+        });
+    }
+
+    function slugifyColKey(label) {
+        const s = String(label || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 45);
+        return s || 'col';
+    }
+
+    function createTableDesigner(prefix) {
+        const listEl = document.getElementById(prefix + '-table-cols-list');
+        const addBtn = document.getElementById(prefix + '-btn-add-col');
+        const defRowsEl = document.getElementById(prefix + '-table-default-rows');
+        const allowAddEl = document.getElementById(prefix + '-table-allow-add');
+        const showSerialEl = document.getElementById(prefix + '-table-show-serial');
+        const previewEl = document.getElementById(prefix + '-table-preview');
+        const jsonEl = document.getElementById(prefix + '-table-config-json');
+        let cols = [];
+
+        function buildConfig() {
+            const used = {};
+            const normalizedCols = [];
+            cols.forEach(function (c, i) {
+                const label = (c.label || '').trim();
+                const base = slugifyColKey(c.key || label || ('col_' + (i + 1)));
+                let key = base;
+                let suf = 2;
+                while (used[key]) { key = base + '_' + suf++; }
+                used[key] = true;
+                const opts = (c.type === 'select')
+                    ? String(c.optionsText || '').split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
+                    : [];
+                normalizedCols.push({
+                    key: key,
+                    label: label,
+                    type: c.type || 'text',
+                    options: opts,
+                    required: !!c.required
+                });
+            });
+            return {
+                columns: normalizedCols,
+                default_rows: Math.max(1, Math.min(20, Number(defRowsEl ? defRowsEl.value : 3) || 3)),
+                allow_add_rows: !!(allowAddEl && allowAddEl.checked),
+                show_serial: !!(showSerialEl && showSerialEl.checked)
+            };
+        }
+
+        function syncOutputs() {
+            const cfg = buildConfig();
+            if (jsonEl) jsonEl.value = JSON.stringify(cfg);
+            if (!previewEl) return;
+            const visibleCols = cfg.columns.filter(c => c.label.length > 0);
+            if (visibleCols.length === 0) {
+                previewEl.innerHTML = '<div class="small text-muted fst-italic">Add at least one column header to preview.</div>';
+                return;
+            }
+            let html = '<table class="table table-bordered table-sm arms-data-table mb-0"><thead><tr>';
+            if (cfg.show_serial) html += '<th class="text-center" style="width:40px;">#</th>';
+            visibleCols.forEach(c => {
+                html += '<th>' + escHtml(c.label) + (c.required ? '<span class="text-danger">*</span>' : '') + '</th>';
+            });
+            html += '</tr></thead><tbody><tr>';
+            if (cfg.show_serial) html += '<td class="text-center text-muted small">1</td>';
+            visibleCols.forEach(c => {
+                html += '<td class="text-muted fs-9 fst-italic">' + escHtml(tableColTypes[c.type] || 'Text') + '</td>';
+            });
+            html += '</tr></tbody></table>';
+            previewEl.innerHTML = html;
+        }
+
+        function renderRows() {
+            if (!listEl) return;
+            listEl.innerHTML = '';
+            cols.forEach(function (col, idx) {
+                const row = document.createElement('div');
+                row.className = 'table-col-builder-row';
+                const typeOpts = Object.keys(tableColTypes).map(t =>
+                    '<option value="' + escHtml(t) + '"' + (col.type === t ? ' selected' : '') + '>' + escHtml(tableColTypes[t]) + '</option>'
+                ).join('');
+                row.innerHTML =
+                    '<div class="row g-1 align-items-center">' +
+                        '<div class="col-5">' +
+                            '<input type="text" class="form-control form-control-sm js-col-label" placeholder="Column name (e.g. Name)" value="' + escHtml(col.label) + '">' +
+                        '</div>' +
+                        '<div class="col-3">' +
+                            '<select class="form-select form-select-sm js-col-type">' + typeOpts + '</select>' +
+                        '</div>' +
+                        '<div class="col-2 text-center">' +
+                            '<label class="form-check-label fs-9 d-inline-flex align-items-center gap-1 mb-0" title="Required in filled rows">' +
+                                '<input type="checkbox" class="form-check-input mt-0 js-col-req"' + (col.required ? ' checked' : '') + '>Req' +
+                            '</label>' +
+                        '</div>' +
+                        '<div class="col-2 d-flex justify-content-end gap-1">' +
+                            '<button type="button" class="btn btn-sm btn-outline-secondary border-0 p-1 js-col-up" title="Move up"' + (idx === 0 ? ' disabled' : '') + '><i class="bi bi-arrow-up"></i></button>' +
+                            '<button type="button" class="btn btn-sm btn-outline-danger border-0 p-1 js-col-del" title="Remove column"' + (cols.length <= 1 ? ' disabled' : '') + '><i class="bi bi-trash"></i></button>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="mt-1 js-col-opts-wrap' + (col.type === 'select' ? '' : ' d-none') + '">' +
+                        '<input type="text" class="form-control form-control-sm js-col-opts" placeholder="Dropdown options (comma-separated, e.g. Professor, Assoc. Prof.)" value="' + escHtml(col.optionsText || '') + '">' +
+                    '</div>';
+
+                row.querySelector('.js-col-label').addEventListener('input', function () {
+                    col.label = this.value;
+                    if (!col.lockedKey) col.key = '';
+                    syncOutputs();
+                });
+                row.querySelector('.js-col-type').addEventListener('change', function () {
+                    col.type = this.value;
+                    row.querySelector('.js-col-opts-wrap').classList.toggle('d-none', col.type !== 'select');
+                    syncOutputs();
+                });
+                row.querySelector('.js-col-opts').addEventListener('input', function () {
+                    col.optionsText = this.value;
+                    syncOutputs();
+                });
+                row.querySelector('.js-col-req').addEventListener('change', function () {
+                    col.required = this.checked;
+                    syncOutputs();
+                });
+                row.querySelector('.js-col-up').addEventListener('click', function () {
+                    if (idx === 0) return;
+                    const tmp = cols[idx - 1]; cols[idx - 1] = cols[idx]; cols[idx] = tmp;
+                    renderRows();
+                    syncOutputs();
+                });
+                row.querySelector('.js-col-del').addEventListener('click', function () {
+                    if (cols.length <= 1) return;
+                    cols.splice(idx, 1);
+                    renderRows();
+                    syncOutputs();
+                });
+                listEl.appendChild(row);
+            });
+            syncOutputs();
+        }
+
+        if (addBtn) {
+            addBtn.addEventListener('click', function () {
+                cols.push({ key: '', label: '', type: 'text', optionsText: '', required: false, lockedKey: false });
+                renderRows();
+                const inputs = listEl.querySelectorAll('.js-col-label');
+                if (inputs.length) inputs[inputs.length - 1].focus();
+            });
+        }
+        [defRowsEl, allowAddEl, showSerialEl].forEach(el => {
+            if (el) el.addEventListener('change', syncOutputs);
+            if (el) el.addEventListener('input', syncOutputs);
+        });
+
+        function loadConfig(rawOptions) {
+            let parsed = null;
+            if (rawOptions && typeof rawOptions === 'string' && rawOptions.trim().startsWith('{')) {
+                try { parsed = JSON.parse(rawOptions); } catch (e) { parsed = null; }
+            }
+            if (parsed && Array.isArray(parsed.columns) && parsed.columns.length > 0) {
+                cols = parsed.columns.map(c => ({
+                    key: c.key || '',
+                    label: c.label || '',
+                    type: c.type || 'text',
+                    optionsText: Array.isArray(c.options) ? c.options.join(', ') : (c.options || ''),
+                    required: !!c.required,
+                    lockedKey: !!c.key
+                }));
+                if (defRowsEl) defRowsEl.value = parsed.default_rows || 3;
+                if (allowAddEl) allowAddEl.checked = parsed.allow_add_rows !== false;
+                if (showSerialEl) showSerialEl.checked = parsed.show_serial !== false;
+            } else {
+                cols = [
+                    { key: 'name', label: 'Name', type: 'text', optionsText: '', required: true, lockedKey: false },
+                    { key: 'designation', label: 'Designation', type: 'text', optionsText: '', required: true, lockedKey: false }
+                ];
+                if (defRowsEl) defRowsEl.value = 3;
+                if (allowAddEl) allowAddEl.checked = true;
+                if (showSerialEl) showSerialEl.checked = true;
+            }
+            renderRows();
+        }
+
+        function validate() {
+            const cfg = buildConfig();
+            if (jsonEl) jsonEl.value = JSON.stringify(cfg);
+            const validCols = cfg.columns.filter(c => c.label.length > 0);
+            if (validCols.length === 0) {
+                if (window.showToast) window.showToast('Please define at least one column header for the Data Table.', 'danger');
+                return false;
+            }
+            for (const c of validCols) {
+                if (c.type === 'select' && c.options.length === 0) {
+                    if (window.showToast) window.showToast('Please add dropdown options for column "' + c.label + '".', 'danger');
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        return { loadConfig: loadConfig, syncOutputs: syncOutputs, validate: validate };
+    }
+
+    const addTableDesigner = createTableDesigner('add');
+    const editTableDesigner = createTableDesigner('edit');
+    addTableDesigner.loadConfig(null);
+
     // Helper to toggle visibility of field configuration controls based on field type
     function configureFieldControls(prefix, typeVal) {
-        const meta = fieldCatalog[typeVal] || { is_input: true, has_options: false, has_placeholder: true, has_default: true };
+        const meta = fieldCatalog[typeVal] || { is_input: true, has_options: false, has_table_config: false, has_placeholder: true, has_default: true };
         const labelCaption = document.getElementById(prefix + '-label-caption');
         const placeholderGroup = document.getElementById(prefix + '-placeholder-group');
         const helpGroup = document.getElementById(prefix + '-help-group');
         const optionsGroup = document.getElementById(prefix + '-options-group');
+        const tableConfigGroup = document.getElementById(prefix + '-table-config-group');
         const defaultGroup = document.getElementById(prefix + '-default-group');
         const requiredGroup = document.getElementById(prefix + '-required-group');
         const defaultHint = document.getElementById(prefix + '-default-hint');
@@ -741,6 +1085,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 labelCaption.innerHTML = 'Section Heading Title <span class="text-danger">*</span>';
             } else if (typeVal === 'instructions') {
                 labelCaption.innerHTML = 'Instructions / Description Text <span class="text-danger">*</span>';
+            } else if (typeVal === 'table') {
+                labelCaption.innerHTML = 'Table Title / Heading <span class="text-danger">*</span>';
             } else {
                 labelCaption.innerHTML = 'Field Label <span class="text-danger">*</span>';
             }
@@ -752,6 +1098,9 @@ document.addEventListener('DOMContentLoaded', function () {
             optionsGroup.classList.toggle('d-none', !meta.has_options);
             const optTextarea = optionsGroup.querySelector('textarea');
             if (optTextarea) optTextarea.required = !!meta.has_options;
+        }
+        if (tableConfigGroup) {
+            tableConfigGroup.classList.toggle('d-none', !meta.has_table_config);
         }
         if (defaultGroup) defaultGroup.classList.toggle('d-none', !meta.has_default);
         if (requiredGroup) requiredGroup.classList.toggle('d-none', !meta.is_input);
@@ -767,6 +1116,23 @@ document.addEventListener('DOMContentLoaded', function () {
                 defaultHint.textContent = '';
             }
         }
+    }
+
+    const addFieldForm = document.getElementById('add-field-form');
+    if (addFieldForm) {
+        addFieldForm.addEventListener('submit', function (ev) {
+            if (document.getElementById('add-field-type')?.value === 'table' && !addTableDesigner.validate()) {
+                ev.preventDefault();
+            }
+        });
+    }
+    const editFieldForm = document.querySelector('#editFieldModal form');
+    if (editFieldForm) {
+        editFieldForm.addEventListener('submit', function (ev) {
+            if (document.getElementById('edit-field-type')?.value === 'table' && !editTableDesigner.validate()) {
+                ev.preventDefault();
+            }
+        });
     }
 
     // Auto-generate field_name as admin types label
@@ -821,6 +1187,12 @@ document.addEventListener('DOMContentLoaded', function () {
             document.getElementById('edit-field-default').value = data.default_value || '';
             document.getElementById('edit-is-required').checked = Number(data.is_required) === 1;
             document.getElementById('edit-is-active').checked = Number(data.is_active) === 1;
+
+            if (data.field_type === 'table') {
+                editTableDesigner.loadConfig(data.options || '');
+            } else {
+                editTableDesigner.loadConfig(null);
+            }
 
             configureFieldControls('edit', data.field_type || 'text');
             if (editModal) editModal.show();

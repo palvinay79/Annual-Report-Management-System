@@ -238,6 +238,20 @@ class DocxGenerator {
                 $rawVal  = $values[$fid] ?? null;
                 $fileRow = $files[$fid] ?? null;
 
+                if ($ftype === 'table') {
+                    $tblXml = $this->buildCustomDataTableXml($label, $field, $rawVal, true);
+                    if ($tblXml === '') {
+                        continue; // Skip empty tables in clean reports
+                    }
+                    $flushQaTable();
+                    if ($pendingHeadingXml !== '') {
+                        $contentXml .= $pendingHeadingXml;
+                        $pendingHeadingXml = '';
+                    }
+                    $contentXml .= $tblXml;
+                    continue;
+                }
+
                 if ($ftype === 'richtext') {
                     $plainCheck = trim(strip_tags((string)$rawVal));
                     $hasImg = (stripos((string)$rawVal, '<img') !== false);
@@ -447,6 +461,12 @@ class DocxGenerator {
             $rawVal  = $values[$fid] ?? null;
             $fileRow = $files[$fid] ?? null;
 
+            if ($ftype === 'table') {
+                $flushQaTable();
+                $xml .= $this->buildCustomDataTableXml($label, $field, $rawVal, false);
+                continue;
+            }
+
             if ($ftype === 'richtext') {
                 // If rich text is substantial or contains HTML tags, render inside Q&A cell with rich paragraph XML
                 $pendingQaRows[] = [
@@ -581,6 +601,117 @@ class DocxGenerator {
         }
 
         $xml .= '</w:tbl>';
+        return $xml;
+    }
+
+    /**
+     * Builds a real bordered OpenXML Word table for a structured Data Table field.
+     */
+    private function buildCustomDataTableXml(string $label, array $field, $rawValue, bool $isCleanMode): string {
+        $cfg = parse_table_config($field['options'] ?? '');
+        $cols = $cfg['columns'];
+        $rows = parse_table_rows_value($rawValue, $cols);
+        $rows = array_values(array_filter($rows, static function (array $r): bool {
+            foreach ($r as $v) {
+                if (trim((string)$v) !== '') return true;
+            }
+            return false;
+        }));
+
+        if (empty($cols)) {
+            return '';
+        }
+        if (empty($rows)) {
+            if ($isCleanMode) {
+                return '';
+            }
+            return '<w:p><w:pPr><w:keepNext/><w:spacing w:before="80" w:after="40"/></w:pPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="1E293B"/><w:sz w:val="20"/></w:rPr>'
+                . '<w:t>' . $this->x($label) . '</w:t></w:r></w:p>'
+                . '<w:p><w:pPr><w:spacing w:before="0" w:after="120"/></w:pPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:i/><w:color w:val="64748B"/><w:sz w:val="19"/></w:rPr>'
+                . '<w:t>No table entries provided</w:t></w:r></w:p>';
+        }
+
+        $totalW = 9386;
+        $showSerial = !empty($cfg['show_serial']);
+        $serialW = $showSerial ? 720 : 0;
+        $dataColCount = count($cols);
+        $remainingW = $totalW - $serialW;
+        $baseColW = (int)floor($remainingW / max(1, $dataColCount));
+        $colWidths = [];
+        if ($showSerial) {
+            $colWidths[] = $serialW;
+        }
+        $usedW = $serialW;
+        for ($i = 0; $i < $dataColCount; $i++) {
+            $w = ($i === $dataColCount - 1) ? ($totalW - $usedW) : $baseColW;
+            $colWidths[] = max(600, $w);
+            $usedW += $w;
+        }
+
+        $headerFill = $isCleanMode ? '1E3A8A' : '0F172A';
+        $xml = '<w:p><w:pPr><w:keepNext/><w:spacing w:before="100" w:after="50"/></w:pPr>'
+            . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="1E293B"/><w:sz w:val="20"/></w:rPr>'
+            . '<w:t>' . $this->x($label) . '</w:t></w:r></w:p>';
+
+        $xml .= '<w:tbl><w:tblPr>'
+            . '<w:tblW w:w="' . $totalW . '" w:type="dxa"/>'
+            . '<w:tblBorders>'
+            . '<w:top w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
+            . '<w:left w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
+            . '<w:bottom w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
+            . '<w:right w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
+            . '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
+            . '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
+            . '</w:tblBorders>'
+            . '<w:tblCellMar><w:top w:w="85" w:type="dxa"/><w:left w:w="110" w:type="dxa"/><w:bottom w:w="85" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar>'
+            . '</w:tblPr>'
+            . '<w:tblGrid>';
+        foreach ($colWidths as $cw) {
+            $xml .= '<w:gridCol w:w="' . $cw . '"/>';
+        }
+        $xml .= '</w:tblGrid>';
+
+        // Header row (repeats across page breaks)
+        $xml .= '<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>';
+        $wIdx = 0;
+        if ($showSerial) {
+            $xml .= '<w:tc><w:tcPr><w:tcW w:w="' . $colWidths[$wIdx++] . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' . $headerFill . '"/></w:tcPr>'
+                . '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="15" w:after="15"/></w:pPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="FFFFFF"/><w:sz w:val="19"/></w:rPr>'
+                . '<w:t>S.No.</w:t></w:r></w:p></w:tc>';
+        }
+        foreach ($cols as $col) {
+            $xml .= '<w:tc><w:tcPr><w:tcW w:w="' . $colWidths[$wIdx++] . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' . $headerFill . '"/></w:tcPr>'
+                . '<w:p><w:pPr><w:spacing w:before="15" w:after="15"/></w:pPr>'
+                . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="FFFFFF"/><w:sz w:val="19"/></w:rPr>'
+                . '<w:t xml:space="preserve">' . $this->x($col['label']) . '</w:t></w:r></w:p></w:tc>';
+        }
+        $xml .= '</w:tr>';
+
+        // Data rows
+        foreach ($rows as $rIdx => $row) {
+            $rowFill = ($rIdx % 2 === 1) ? 'F8FAFC' : 'FFFFFF';
+            $xml .= '<w:tr><w:trPr><w:cantSplit/></w:trPr>';
+            $wIdx = 0;
+            if ($showSerial) {
+                $xml .= '<w:tc><w:tcPr><w:tcW w:w="' . $colWidths[$wIdx++] . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' . $rowFill . '"/></w:tcPr>'
+                    . '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="15" w:after="15"/></w:pPr>'
+                    . '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:color w:val="475569"/><w:sz w:val="19"/></w:rPr>'
+                    . '<w:t>' . ($rIdx + 1) . '</w:t></w:r></w:p></w:tc>';
+            }
+            foreach ($cols as $col) {
+                $cellVal = trim((string)($row[$col['key']] ?? ''));
+                $xml .= '<w:tc><w:tcPr><w:tcW w:w="' . $colWidths[$wIdx++] . '" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="' . $rowFill . '"/></w:tcPr>'
+                    . $this->plainTextToWordParagraphs($cellVal !== '' ? $cellVal : '—')
+                    . '</w:tc>';
+            }
+            $xml .= '</w:tr>';
+        }
+
+        $xml .= '</w:tbl>';
+        $xml .= '<w:p><w:pPr><w:spacing w:before="40" w:after="100"/></w:pPr></w:p>';
         return $xml;
     }
 

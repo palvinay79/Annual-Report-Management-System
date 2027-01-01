@@ -570,6 +570,8 @@ include __DIR__ . '/includes/header.php';
                                     <?php else: ?>
                                         <span class="text-muted fst-italic">None selected</span>
                                     <?php endif; ?>
+                                <?php elseif ($ftype === 'table'): ?>
+                                    <?= render_table_submission_html($f, $val) ?>
                                 <?php else: ?>
                                     <div class="bg-white p-2 px-3 rounded border text-dark">
                                         <?= trim((string)$val) !== '' ? nl2br(htmlspecialchars((string)$val)) : '<span class="text-muted fst-italic">—</span>' ?>

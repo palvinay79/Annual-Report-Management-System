@@ -35,8 +35,10 @@ CREATE TABLE IF NOT EXISTS form_fields (
         'radio',
         'checkbox',
         'file',
+        'image',
         'yes_no',
         'richtext',
+        'table',
         'heading',
         'instructions'
     ) NOT NULL,

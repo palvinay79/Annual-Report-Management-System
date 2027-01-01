@@ -133,6 +133,7 @@ CREATE TABLE form_fields (
         'image',
         'yes_no',
         'richtext',
+        'table',
         'heading',
         'instructions'
     ) NOT NULL,

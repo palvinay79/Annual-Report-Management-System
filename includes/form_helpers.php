@@ -153,6 +153,17 @@ function get_field_type_catalog(): array {
             'has_placeholder' => true,
             'has_default'     => true,
         ],
+        'table' => [
+            'label'            => 'Data Table (Rows & Columns)',
+            'icon'             => 'bi-table',
+            'badge'            => 'bg-primary-subtle text-primary border border-primary border-opacity-25',
+            'category'         => 'Structured Data',
+            'is_input'         => true,
+            'has_options'      => false,
+            'has_table_config' => true,
+            'has_placeholder'  => false,
+            'has_default'      => false,
+        ],
         'heading' => [
             'label'           => 'Section Heading',
             'icon'            => 'bi-type-h1',
@@ -260,6 +271,268 @@ function parse_field_options(?string $raw): array {
 function normalize_options_storage(string $raw): string {
     $items = parse_field_options($raw);
     return implode("\n", $items);
+}
+
+/**
+ * Supported column input types inside a Data Table field.
+ */
+function get_table_column_types(): array {
+    return [
+        'text'     => 'Text',
+        'textarea' => 'Multi-line',
+        'number'   => 'Number',
+        'date'     => 'Date',
+        'email'    => 'Email',
+        'select'   => 'Dropdown',
+    ];
+}
+
+/**
+ * Parses a Data Table field configuration stored as JSON inside form_fields.options.
+ * Returns normalized ['columns' => [...], 'default_rows' => int, 'allow_add_rows' => bool, 'show_serial' => bool].
+ */
+function parse_table_config(?string $raw): array {
+    $defaultConfig = [
+        'columns'        => [],
+        'default_rows'   => 3,
+        'allow_add_rows' => true,
+        'show_serial'    => true,
+    ];
+    $raw = trim((string)$raw);
+    if ($raw === '') {
+        return $defaultConfig;
+    }
+
+    $allowedTypes = array_keys(get_table_column_types());
+    $decoded = json_decode($raw, true);
+
+    if (is_array($decoded) && isset($decoded['columns']) && is_array($decoded['columns'])) {
+        $cols = [];
+        $usedKeys = [];
+        foreach ($decoded['columns'] as $c) {
+            if (!is_array($c)) continue;
+            $label = trim((string)($c['label'] ?? ''));
+            if ($label === '') continue;
+
+            $baseKey = strtolower(preg_replace('/[^a-zA-Z0-9]+/', '_', trim((string)($c['key'] ?? $label))));
+            $baseKey = trim($baseKey, '_');
+            if ($baseKey === '' || is_numeric($baseKey[0])) {
+                $baseKey = 'col_' . ($baseKey !== '' ? $baseKey : (count($cols) + 1));
+            }
+            $baseKey = substr($baseKey, 0, 50);
+            $key = $baseKey;
+            $suffix = 2;
+            while (isset($usedKeys[$key])) {
+                $key = $baseKey . '_' . $suffix;
+                $suffix++;
+            }
+            $usedKeys[$key] = true;
+
+            $type = strtolower(trim((string)($c['type'] ?? 'text')));
+            if (!in_array($type, $allowedTypes, true)) {
+                $type = 'text';
+            }
+
+            $opts = [];
+            if ($type === 'select') {
+                $rawOpts = $c['options'] ?? [];
+                if (is_array($rawOpts)) {
+                    $opts = array_values(array_filter(array_map(fn($v) => trim((string)$v), $rawOpts), fn($v) => $v !== ''));
+                } else {
+                    $opts = parse_field_options((string)$rawOpts);
+                }
+            }
+
+            $cols[] = [
+                'key'      => $key,
+                'label'    => $label,
+                'type'     => $type,
+                'options'  => $opts,
+                'required' => !empty($c['required']),
+            ];
+        }
+
+        $defRows = (int)($decoded['default_rows'] ?? 3);
+        $defRows = max(1, min(20, $defRows));
+
+        return [
+            'columns'        => $cols,
+            'default_rows'   => $defRows,
+            'allow_add_rows' => !array_key_exists('allow_add_rows', $decoded) || !empty($decoded['allow_add_rows']),
+            'show_serial'    => !array_key_exists('show_serial', $decoded) || !empty($decoded['show_serial']),
+        ];
+    }
+
+    // Fallback: treat newline/comma-separated labels as plain text columns
+    $labels = parse_field_options($raw);
+    $usedKeys = [];
+    foreach ($labels as $idx => $lbl) {
+        $baseKey = strtolower(preg_replace('/[^a-zA-Z0-9]+/', '_', $lbl));
+        $baseKey = trim($baseKey, '_') ?: ('col_' . ($idx + 1));
+        $key = $baseKey;
+        $suffix = 2;
+        while (isset($usedKeys[$key])) {
+            $key = $baseKey . '_' . $suffix++;
+        }
+        $usedKeys[$key] = true;
+        $defaultConfig['columns'][] = [
+            'key'      => $key,
+            'label'    => $lbl,
+            'type'     => 'text',
+            'options'  => [],
+            'required' => false,
+        ];
+    }
+    return $defaultConfig;
+}
+
+/**
+ * Validates and normalizes table builder settings submitted from module-builder.php.
+ * Returns ['ok' => bool, 'config' => array, 'json' => string, 'error' => string].
+ */
+function normalize_table_config_from_post(array $postData): array {
+    $rawJson = trim((string)($postData['table_config_json'] ?? ''));
+    if ($rawJson !== '') {
+        $parsed = parse_table_config($rawJson);
+    } else {
+        $labels   = $postData['table_col_label'] ?? [];
+        $keys     = $postData['table_col_key'] ?? [];
+        $types    = $postData['table_col_type'] ?? [];
+        $options  = $postData['table_col_options'] ?? [];
+        $reqs     = $postData['table_col_required'] ?? [];
+        $colsRaw  = [];
+        if (is_array($labels)) {
+            foreach ($labels as $i => $lbl) {
+                $lblStr = trim((string)$lbl);
+                if ($lblStr === '') continue;
+                $colsRaw[] = [
+                    'key'      => is_array($keys) ? ($keys[$i] ?? '') : '',
+                    'label'    => $lblStr,
+                    'type'     => is_array($types) ? ($types[$i] ?? 'text') : 'text',
+                    'options'  => is_array($options) ? ($options[$i] ?? '') : '',
+                    'required' => is_array($reqs) && !empty($reqs[$i]),
+                ];
+            }
+        }
+        $parsed = parse_table_config(json_encode([
+            'columns'        => $colsRaw,
+            'default_rows'   => (int)($postData['table_default_rows'] ?? 3),
+            'allow_add_rows' => !empty($postData['table_allow_add_rows']),
+            'show_serial'    => !empty($postData['table_show_serial']),
+        ], JSON_UNESCAPED_UNICODE));
+    }
+
+    if (empty($parsed['columns'])) {
+        return [
+            'ok'     => false,
+            'config' => $parsed,
+            'json'   => '',
+            'error'  => 'Please define at least one column for the Data Table.',
+        ];
+    }
+
+    foreach ($parsed['columns'] as $col) {
+        if ($col['type'] === 'select' && empty($col['options'])) {
+            return [
+                'ok'     => false,
+                'config' => $parsed,
+                'json'   => '',
+                'error'  => 'Please provide at least one dropdown option for column "' . $col['label'] . '".',
+            ];
+        }
+    }
+
+    return [
+        'ok'     => true,
+        'config' => $parsed,
+        'json'   => json_encode($parsed, JSON_UNESCAPED_UNICODE),
+        'error'  => '',
+    ];
+}
+
+/**
+ * Decodes stored JSON table rows into a clean list of row arrays keyed by column key.
+ */
+function parse_table_rows_value($rawValue, array $columns = []): array {
+    if (is_array($rawValue)) {
+        $rows = $rawValue;
+    } else {
+        $str = trim((string)$rawValue);
+        if ($str === '') {
+            return [];
+        }
+        $rows = json_decode($str, true);
+        if (!is_array($rows)) {
+            return [];
+        }
+    }
+
+    $clean = [];
+    foreach ($rows as $rowKey => $row) {
+        if ($rowKey === '__IDX__' || !is_array($row)) continue;
+        $mapped = [];
+        if (!empty($columns)) {
+            foreach ($columns as $col) {
+                $ck = $col['key'];
+                $mapped[$ck] = isset($row[$ck]) ? (is_array($row[$ck]) ? '' : trim((string)$row[$ck])) : '';
+            }
+        } else {
+            foreach ($row as $k => $v) {
+                $mapped[(string)$k] = is_array($v) ? '' : trim((string)$v);
+            }
+        }
+        $clean[] = $mapped;
+    }
+    return $clean;
+}
+
+/**
+ * Renders a submitted Data Table field as a clean bordered responsive HTML table.
+ */
+function render_table_submission_html(array $field, $rawValue): string {
+    $cfg = parse_table_config($field['options'] ?? '');
+    $cols = $cfg['columns'];
+    $rows = parse_table_rows_value($rawValue, $cols);
+
+    // Filter out totally blank rows for display
+    $rows = array_values(array_filter($rows, static function (array $r): bool {
+        foreach ($r as $v) {
+            if (trim((string)$v) !== '') return true;
+        }
+        return false;
+    }));
+
+    if (empty($cols)) {
+        return '<span class="text-muted fst-italic">No table columns configured.</span>';
+    }
+    if (empty($rows)) {
+        return '<span class="text-muted fst-italic">No table entries provided</span>';
+    }
+
+    $html = '<div class="arms-data-table-wrap"><div class="table-responsive"><table class="table table-bordered table-sm arms-data-table arms-data-table-readonly align-middle">';
+    $html .= '<thead><tr>';
+    if (!empty($cfg['show_serial'])) {
+        $html .= '<th style="width: 52px;" class="text-center">#</th>';
+    }
+    foreach ($cols as $col) {
+        $html .= '<th>' . htmlspecialchars($col['label']) . '</th>';
+    }
+    $html .= '</tr></thead><tbody>';
+
+    foreach ($rows as $idx => $row) {
+        $html .= '<tr>';
+        if (!empty($cfg['show_serial'])) {
+            $html .= '<td class="text-center text-muted fw-semibold small">' . ($idx + 1) . '</td>';
+        }
+        foreach ($cols as $col) {
+            $val = trim((string)($row[$col['key']] ?? ''));
+            $html .= '<td class="small text-dark">' . ($val !== '' ? nl2br(htmlspecialchars($val)) : '<span class="text-muted">&mdash;</span>') . '</td>';
+        }
+        $html .= '</tr>';
+    }
+
+    $html .= '</tbody></table></div></div>';
+    return $html;
 }
 
 /**
@@ -641,6 +914,31 @@ function format_field_value_plain(array $field, $rawValue, ?array $fileRow = nul
         return $text !== '' ? $text : '—';
     }
 
+    if ($type === 'table') {
+        $cfg = parse_table_config($field['options'] ?? '');
+        $cols = $cfg['columns'];
+        $rows = parse_table_rows_value($rawValue, $cols);
+        $rows = array_values(array_filter($rows, static function (array $r): bool {
+            foreach ($r as $v) {
+                if (trim((string)$v) !== '') return true;
+            }
+            return false;
+        }));
+        if (empty($rows) || empty($cols)) {
+            return '—';
+        }
+        $lines = [];
+        foreach ($rows as $i => $row) {
+            $parts = [];
+            foreach ($cols as $col) {
+                $cv = trim((string)($row[$col['key']] ?? ''));
+                $parts[] = $col['label'] . ': ' . ($cv !== '' ? $cv : '—');
+            }
+            $lines[] = ($i + 1) . '. ' . implode(' | ', $parts);
+        }
+        return implode("\n", $lines);
+    }
+
     $str = trim((string)$rawValue);
     return $str !== '' ? $str : '—';
 }
@@ -811,6 +1109,64 @@ function process_user_form_submission(
                 $errors[] = "{$label} requires at least one selection.";
             }
             $cleanedValues[$fid] = json_encode(array_values($filtered), JSON_UNESCAPED_UNICODE);
+            continue;
+        }
+
+        // Handle structured Data Table arrays
+        if ($ftype === 'table') {
+            $tblCfg = parse_table_config($f['options'] ?? '');
+            $cols = $tblCfg['columns'];
+            $inputRows = is_array($rawVal) ? $rawVal : [];
+            $savedRows = [];
+
+            foreach ($inputRows as $rKey => $rowArr) {
+                if ($rKey === '__IDX__' || !is_array($rowArr)) continue;
+                $cleanRow = [];
+                $hasAnyData = false;
+                foreach ($cols as $col) {
+                    $ck = $col['key'];
+                    $cellVal = isset($rowArr[$ck]) && !is_array($rowArr[$ck]) ? trim((string)$rowArr[$ck]) : '';
+                    $cleanRow[$ck] = $cellVal;
+                    if ($cellVal !== '') {
+                        $hasAnyData = true;
+                    }
+                }
+                if (!$hasAnyData) {
+                    continue; // Ignore completely blank rows
+                }
+                $rowNum = count($savedRows) + 1;
+                if ($isFinalSubmit) {
+                    foreach ($cols as $col) {
+                        $ck = $col['key'];
+                        $cv = $cleanRow[$ck];
+                        if (!empty($col['required']) && $cv === '') {
+                            $errors[] = "{$label} — Row {$rowNum}: {$col['label']} is required.";
+                            continue;
+                        }
+                        if ($cv !== '') {
+                            if ($col['type'] === 'email' && !filter_var($cv, FILTER_VALIDATE_EMAIL)) {
+                                $errors[] = "{$label} — Row {$rowNum}: {$col['label']} must be a valid email address.";
+                            } elseif ($col['type'] === 'number' && !is_numeric($cv)) {
+                                $errors[] = "{$label} — Row {$rowNum}: {$col['label']} must be a valid number.";
+                            } elseif ($col['type'] === 'date') {
+                                $dt = DateTime::createFromFormat('Y-m-d', $cv);
+                                if (!$dt || $dt->format('Y-m-d') !== $cv) {
+                                    $errors[] = "{$label} — Row {$rowNum}: {$col['label']} must be a valid date (YYYY-MM-DD).";
+                                }
+                            } elseif ($col['type'] === 'select' && !empty($col['options']) && !in_array($cv, $col['options'], true)) {
+                                $errors[] = "{$label} — Row {$rowNum}: {$col['label']} contains an invalid option.";
+                            }
+                        }
+                    }
+                }
+                $savedRows[] = $cleanRow;
+            }
+
+            if ($isFinalSubmit && $isRequired && empty($savedRows)) {
+                $errors[] = "{$label} requires at least one completed row.";
+            }
+
+            $cleanedValues[$fid] = json_encode(array_values($savedRows), JSON_UNESCAPED_UNICODE);
             continue;
         }
 
